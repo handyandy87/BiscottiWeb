@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Suggestion lists</title>
+<style>
+body { margin: 16px; font: 22px sans-serif; background: #fff; color: #222; }
+label { display: block; margin: 18px 0 4px; }
+.box { position: relative; width: 520px; }
+input { font-size: 22px; padding: 6px; width: 500px; }
+ul { position: absolute; left: 0; top: 100%; margin: 0; padding: 0; list-style: none; width: 512px; background: #fff; border: 2px solid #888; z-index: 2; }
+li { padding: 6px 10px; border-top: 1px solid #ddd; }
+li:hover { background: #def; }
+#log { font: 16px monospace; white-space: pre; margin-top: 200px; border-top: 2px solid #ccc; }
+</style>
+</head>
+<body>
+<h1>Suggestion lists</h1>
+<p>Type 9 or 2 in a box. Its list shows under it as you type; tap a suggestion and the box should get it. Picked counts go up by one for each pick.</p>
+
+<label for="keep">Keeps focus (mousedown calls preventDefault, hides on blur, picks on click), like jQuery UI</label>
+<div class="box"><input id="keep" type="text" autocomplete="off" placeholder="ZIP code"><ul hidden></ul></div>
+
+<label for="late">Hides 200 ms after blur, picks on click, like the devbridge autocomplete plugin</label>
+<div class="box"><input id="late" type="text" autocomplete="off" placeholder="ZIP code"><ul hidden></ul></div>
+
+<label for="now">Hides on blur at once, picks on mousedown</label>
+<div class="box"><input id="now" type="text" autocomplete="off" placeholder="ZIP code"><ul hidden></ul></div>
+
+<p id="picked"></p>
+<div id="log"></div>
+<script>
+var places = ["90210 Beverly Hills, CA", "94043 Mountain View, CA", "98052 Redmond, WA", "98101 Seattle, WA",
+    "20500 Washington, DC", "21201 Baltimore, MD", "27601 Raleigh, NC", "29401 Charleston, SC"];
+var picks = { keep: 0, late: 0, now: 0 };
+var lines = [];
+function log(text) {
+    lines.push(((performance.now() / 1000) | 0) + " s  " + text);
+    if (lines.length > 14)
+        lines.shift();
+    document.getElementById("log").textContent = lines.join("\n");
+}
+function showPicks() {
+    document.getElementById("picked").textContent = "picked: keeps focus " + picks.keep + ", hides later " + picks.late + ", hides at once " + picks.now;
+}
+function suggest(id, hideDelay, pickOn, keepFocus) {
+    var input = document.getElementById(id);
+    var list = input.nextElementSibling;
+    var hideTimer = 0;
+    function hide() { list.hidden = true; }
+    function pick(item) {
+        input.value = item.textContent;
+        ++picks[id];
+        log(id + ": picked " + item.textContent);
+        showPicks();
+        hide();
+    }
+    input.addEventListener("input", function() {
+        var typed = input.value.trim();
+        list.textContent = "";
+        places.forEach(function(place) {
+            if (!typed || place.indexOf(typed) !== 0)
+                return;
+            var item = document.createElement("li");
+            item.textContent = place;
+            list.appendChild(item);
+        });
+        list.hidden = !list.firstChild;
+        log(id + ": input, " + list.childNodes.length + " suggestions");
+    });
+    input.addEventListener("focus", function() { log(id + ": focus"); });
+    input.addEventListener("blur", function() {
+        log(id + ": blur");
+        if (hideDelay < 0)
+            return;
+        if (hideDelay === 0)
+            hide();
+        else
+            hideTimer = setTimeout(hide, hideDelay);
+    });
+    list.addEventListener("mousedown", function(event) {
+        log(id + ": mousedown on the list");
+        if (keepFocus)
+            event.preventDefault();
+        if (pickOn === "mousedown" && event.target.tagName === "LI")
+            pick(event.target);
+    });
+    list.addEventListener("click", function(event) {
+        log(id + ": click on the list" + (list.hidden ? ", already hidden" : ""));
+        if (pickOn === "click" && event.target.tagName === "LI")
+            pick(event.target);
+    });
+}
+suggest("keep", 0, "click", true);
+suggest("late", 200, "click", false);
+suggest("now", 0, "mousedown", false);
+showPicks();
+</script>
+</body>
+</html>

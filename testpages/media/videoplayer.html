@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>window.wiiu.videoplayer</title>
+<link rel="stylesheet" href="media.css">
+<script src="media.js"></script>
+</head>
+<body>
+<p><a href="index.html">Media test pages</a></p>
+<h1>window.wiiu.videoplayer</h1>
+<p>Bunny's trailer, 33 s. The app plays a video in the page by default, so Play stays in the page. With
+BISCOTTI_WEB_VIDEO_INLINE=0 Play opens the full-screen player instead. The log says what happened after each press.</p>
+<ol>
+<li>Press Play. Default: the video plays in the page, viewMode stays 0. BISCOTTI_WEB_VIDEO_INLINE=0: the player opens and viewMode reads 1.</li>
+<li>With the video playing in the page, press viewMode = 1 (or end() after it). The player should open (the log says PASS or FAIL). Press the video's own fullscreen button for the same result.</li>
+<li>With the player up, press viewMode = 0 or let the clip run out. It should close. Press Play again: the video plays in the page again, and the log has a "media: element N area W x H" line saying it has an area.</li>
+<li>To 3 s from the end, then let it run out: wiiu_videoplayer_end shows in the log.</li>
+</ol>
+<video id="clip" src="https://media.w3.org/2010/05/bunny/trailer.mp4" preload="auto"></video>
+<div class="panel">
+<button id="play">Play (stays in the page by default)</button>
+<button id="near-end">To 3 s from the end</button>
+<button id="mode0">viewMode = 0 (close the player)</button>
+<button id="mode1">viewMode = 1 (open the player)</button>
+<button id="mode2">viewMode = 2</button>
+<button id="end">end() (close, or open on the playing video)</button>
+<button id="calls">Call it all, no player</button>
+</div>
+<pre id="log">loading</pre>
+<script>
+(function () {
+    var clip = document.getElementById("clip");
+    var log = document.getElementById("log");
+    var lines = [];
+    function say(line) {
+        var now = new Date();
+        lines.unshift(now.toTimeString().slice(0, 8) + " " + line);
+        lines.length = Math.min(lines.length, 24);
+        log.textContent = lines.join("\n");
+    }
+    function player() {
+        return window.wiiu && window.wiiu.videoplayer;
+    }
+    function has() {
+        return window.wiiu && window.wiiu.has && window.wiiu.has("videoplayer");
+    }
+    say("window.wiiu " + (window.wiiu ? "is there" : "is missing")
+        + ", version " + (window.wiiu && window.wiiu.version ? String(window.wiiu.version) : "none")
+        + ", has(videoplayer) " + String(has())
+        + ", videoplayer " + (player() ? "is there, viewMode " + player().viewMode : "is missing"));
+
+    // The event is the video's own and doesn't bubble: the window's capture listener hears it on the
+    // way down, the bubble listeners on the document and the window never do.
+    clip.addEventListener("wiiu_videoplayer_end", function (event) {
+        say("wiiu_videoplayer_end on the video, bubbles " + event.bubbles + ", cancelable " + event.cancelable
+            + ", paused " + clip.paused + ", at " + clip.currentTime.toFixed(1) + " s, viewMode "
+            + (player() ? player().viewMode : "n/a") + ", end() " + (player() ? player().end() : "n/a"));
+    });
+    window.addEventListener("wiiu_videoplayer_end", function () { say("window capture heard it"); }, true);
+    document.addEventListener("wiiu_videoplayer_end", function () { say("BUG: document bubble heard it"); });
+    window.addEventListener("wiiu_videoplayer_end", function () { say("BUG: window bubble heard it"); });
+    ["play", "pause", "ended"].forEach(function (name) {
+        clip.addEventListener(name, function () { say(name); });
+    });
+
+    var lastMode;
+    setInterval(function () {
+        var mode = player() ? player().viewMode : "n/a";
+        if (mode !== lastMode) {
+            say("viewMode reads " + mode);
+            lastMode = mode;
+        }
+    }, 250);
+
+    // Reads viewMode a moment after a press and says pass or fail. Opening needs a video playing in
+    // the page; closing needs the player up. The page can't see the player itself, only viewMode,
+    // the video's pause state and whether the page lost visibility or focus.
+    function verdict(what, before, playing, wantsOpen) {
+        setTimeout(function () {
+            var after = player().viewMode;
+            var opened = after === 1;
+            var seen = "visibility " + document.visibilityState + ", focus " + document.hasFocus()
+                + ", paused " + clip.paused + ", at " + clip.currentTime.toFixed(1) + " s";
+            var result = "";
+            if (what.indexOf("viewMode = 1") === 0 || wantsOpen)
+                result = !playing ? "no video playing in the page, nothing to open (press Play first)"
+                    : opened ? "PASS: player opened" : "FAIL: player did not open";
+            else if (what.indexOf("viewMode = 0") === 0)
+                result = opened ? "FAIL: still reads 1" : "PASS: reads 0";
+            else if (what.indexOf("viewMode = 2") === 0)
+                result = "viewMode " + after;
+            else
+                result = before === 1 ? (opened ? "FAIL: player still open" : "PASS: player closed")
+                    : (playing ? (opened ? "PASS: opened on the playing video" : "FAIL: did not open")
+                        : "nothing playing, nothing to open");
+            say(what + ": viewMode " + before + " -> " + after + ", " + result + " (" + seen + ")");
+        }, 400);
+    }
+    function set(mode) {
+        if (!player()) {
+            say("no videoplayer");
+            return;
+        }
+        var before = player().viewMode;
+        var playing = !clip.paused && !clip.ended;
+        player().viewMode = mode;
+        verdict("viewMode = " + mode, before, playing, mode === 1);
+    }
+    document.getElementById("play").onclick = function () {
+        var before = player() ? player().viewMode : "n/a";
+        var started = clip.play();
+        setTimeout(function () {
+            var after = player() ? player().viewMode : "n/a";
+            say("Play: viewMode " + before + " -> " + after + ", "
+                + (after === 1 ? "player opened (BISCOTTI_WEB_VIDEO_INLINE=0 behavior)" : "playing in the page (default behavior)")
+                + ", paused " + clip.paused);
+        }, 800);
+        if (started && started.catch)
+            started.catch(function (error) { say("play() refused: " + error.name); });
+    };
+    document.getElementById("near-end").onclick = function () {
+        clip.currentTime = Math.max(clip.duration - 3, 0);
+    };
+    document.getElementById("mode0").onclick = function () { set(0); };
+    document.getElementById("mode1").onclick = function () { set(1); };
+    document.getElementById("mode2").onclick = function () { set(2); };
+    document.getElementById("end").onclick = function () {
+        if (!player()) {
+            say("no videoplayer");
+            return;
+        }
+        var before = player().viewMode;
+        var playing = !clip.paused && !clip.ended;
+        var answer = player().end();
+        verdict("end() answered " + answer, before, playing, answer === true || answer === 1);
+    };
+    // Every call in a state with no player: none of it throws, and nothing happens.
+    document.getElementById("calls").onclick = function () {
+        try {
+            var p = player();
+            p.viewMode = 1;
+            p.viewMode = 0;
+            p.viewMode = "x";
+            say("no-player calls: viewMode " + p.viewMode + ", end() " + p.end());
+        } catch (error) {
+            say("BUG: threw " + error);
+        }
+    };
+})();
+</script>
+</body>
+</html>

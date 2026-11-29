@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>A page's own fullscreen</title>
+<link rel="stylesheet" href="media.css">
+<script src="media.js"></script>
+<style>
+#player { position: relative; width: 640px; height: 360px; background: #000; }
+#player video { width: 100%; height: 100%; }
+#line { position: absolute; left: 0; right: 0; bottom: 12%; text-align: center; pointer-events: none; }
+#line span { background: rgba(8, 8, 8, 0.75); color: #fff; font: 22px sans-serif; padding: 2px 8px; }
+#player:fullscreen { width: 100%; height: 100%; }
+#player:-webkit-full-screen { width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<p><a href="index.html">Media test pages</a></p>
+<h1>A page's own fullscreen</h1>
+<p>A web player the way YouTube's is: the video has no controls and no track, and the page draws its
+own caption line over it from script. Full screen asks for fullscreen on the box around the video.</p>
+<p>Press Full screen. Default and BISCOTTI_WEB_VIDEO_INLINE=0 both: the app's full-screen player opens on the
+video, since the page's fullscreen of a playing video goes to the player. The page's own caption line
+isn't drawn there, the player draws the video's captions. The log below says what the page saw.
+Press Play first to stay in the page and see the caption line, then Full screen. A fullscreen request on the
+video element itself, playing or not, opens the player; that one is on fullscreen.html.</p>
+<div id="player">
+<video id="video" playsinline preload="auto" src="https://media.w3.org/2010/05/sintel/trailer.mp4"></video>
+<div id="line"><span id="text"></span></div>
+</div>
+<p><button id="play">Play or pause</button>
+<button id="full">Full screen (opens the player)</button>
+<button id="exit">Exit full screen</button></p>
+<pre id="log">ready</pre>
+<script>
+var video = document.getElementById("video");
+var player = document.getElementById("player");
+var text = document.getElementById("text");
+var lines = [[0, 4, "The page draws this line itself."], [4, 8, "It changes every four seconds."], [8, 12, "In full screen it should stay over the picture."]];
+watchMedia(video);
+video.addEventListener("timeupdate", function () {
+    var at = video.currentTime % 12, shown = "";
+    for (var i = 0; i < lines.length; ++i)
+        if (at >= lines[i][0] && at < lines[i][1]) shown = lines[i][2];
+    text.textContent = shown;
+    text.style.display = shown ? "" : "none";
+});
+document.getElementById("play").onclick = function () { if (video.paused) video.play(); else video.pause(); };
+document.getElementById("full").onclick = function () {
+    var ask = player.requestFullscreen || player.webkitRequestFullscreen;
+    var wiiu = window.wiiu && window.wiiu.videoplayer;
+    var before = wiiu ? wiiu.viewMode : "n/a";
+    var wasPlaying = !video.paused;
+    if (ask) ask.call(player);
+    if (video.paused) video.play();
+    setTimeout(function () {
+        var after = wiiu ? wiiu.viewMode : "n/a";
+        var element = document.fullscreenElement || document.webkitFullscreenElement;
+        say("Full screen: viewMode " + before + " -> " + after + ", fullscreenElement "
+            + (element ? element.id : "none") + ", paused " + video.paused + ", visibility "
+            + document.visibilityState + ", "
+            + (after === 1 ? "PASS: player opened" : element ? "page fullscreen is up, player did not open: FAIL if the app's player was expected" : "FAIL: nothing went full screen"));
+    }, 800);
+};
+function say(line) {
+    var log = document.getElementById("log");
+    log.textContent = new Date().toTimeString().slice(0, 8) + " " + line + "\n" + log.textContent.split("\n").slice(0, 12).join("\n");
+}
+document.addEventListener("fullscreenchange", function () { say("fullscreenchange, element " + (document.fullscreenElement ? document.fullscreenElement.id : "none")); });
+document.addEventListener("webkitfullscreenchange", function () { say("webkitfullscreenchange, element " + (document.webkitFullscreenElement ? document.webkitFullscreenElement.id : "none")); });
+document.getElementById("exit").onclick = function () {
+    var leave = document.exitFullscreen || document.webkitExitFullscreen;
+    if (leave) leave.call(document);
+};
+</script>
+</body>
+</html>

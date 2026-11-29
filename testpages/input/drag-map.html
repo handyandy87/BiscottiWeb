@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Dragging a map</title>
+<style>
+body { margin: 16px; font: 22px sans-serif; background: #fff; color: #222; }
+#map { position: relative; width: 760px; height: 300px; overflow: hidden; border: 4px solid #357; background: #cde; touch-action: none; }
+#tile { position: absolute; left: 230px; top: 80px; width: 300px; height: 140px; background: #7a5; color: #fff; text-align: center; line-height: 140px; }
+#panY { position: relative; width: 760px; height: 120px; overflow: hidden; border: 4px solid #753; background: #edc; touch-action: pan-y; margin-top: 16px; }
+#strip { position: absolute; left: 230px; top: 20px; width: 300px; height: 80px; background: #a75; color: #fff; text-align: center; line-height: 80px; }
+#counts { font: 18px monospace; white-space: pre; margin: 12px 0; }
+.row { height: 44px; line-height: 44px; border-top: 1px solid #ccc; }
+</style>
+</head>
+<body>
+<h1>Dragging a map</h1>
+<p>The blue box has touch-action: none, like a Leaflet map. A drag in it moves the green tile with the finger and doesn't scroll the page. A drag on the rows below scrolls the page.</p>
+<div id="map"><div id="tile">drag me</div></div>
+<p>The brown box has touch-action: pan-y. Up and down scrolls the page, sideways should move the tile once the engine reports pan-y (it doesn't yet, so this one still scrolls).</p>
+<div id="panY"><div id="strip">sideways</div></div>
+<div id="counts"></div>
+<div id="rows"></div>
+<script>
+// Each box moves its tile by the mouse's travel between mousedown and mouseup, the way Leaflet's
+// Draggable does, and calls preventDefault on each event.
+var counts = { down: 0, move: 0, moveHeld: 0, up: 0, click: 0, scrolledDuringDrag: 0 };
+var dragging = null;
+var scrollAtDown = 0;
+function show() {
+    document.getElementById("counts").textContent =
+        "mousedown " + counts.down + "  mousemove " + counts.move + " (" + counts.moveHeld + " with the button down)  mouseup " + counts.up +
+        "  click " + counts.click + "\npage scrolled during a drag: " + counts.scrolledDuringDrag + " times, scrollY " + Math.round(window.scrollY);
+}
+function draggable(box, tile, axis) {
+    var x = parseInt(getComputedStyle(tile).left), y = parseInt(getComputedStyle(tile).top);
+    var startX, startY, tileX, tileY;
+    box.addEventListener("mousedown", function(event) {
+        ++counts.down;
+        dragging = box;
+        scrollAtDown = window.scrollY;
+        startX = event.clientX; startY = event.clientY; tileX = x; tileY = y;
+        event.preventDefault();
+        show();
+    });
+    box.addEventListener("click", function() { ++counts.click; show(); });
+    document.addEventListener("mousemove", function(event) {
+        if (dragging !== box)
+            return;
+        x = tileX + (axis === "y" ? 0 : event.clientX - startX);
+        y = tileY + (axis === "x" ? 0 : event.clientY - startY);
+        tile.style.left = x + "px";
+        tile.style.top = y + "px";
+        event.preventDefault();
+    });
+}
+document.addEventListener("mousemove", function(event) {
+    ++counts.move;
+    if (event.buttons & 1)
+        ++counts.moveHeld;
+    show();
+});
+document.addEventListener("mouseup", function() {
+    if (!dragging)
+        return;
+    ++counts.up;
+    if (window.scrollY !== scrollAtDown)
+        ++counts.scrolledDuringDrag;
+    dragging = null;
+    show();
+});
+draggable(document.getElementById("map"), document.getElementById("tile"), "xy");
+draggable(document.getElementById("panY"), document.getElementById("strip"), "x");
+var rows = document.getElementById("rows");
+for (var i = 1; i <= 40; ++i) {
+    var row = document.createElement("div");
+    row.className = "row";
+    row.textContent = "Row " + i + " of 40, a drag here scrolls the page";
+    rows.appendChild(row);
+}
+show();
+</script>
+</body>
+</html>

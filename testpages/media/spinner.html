@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>The spinner over a waiting video</title>
+<link rel="stylesheet" href="media.css">
+<script src="media.js"></script>
+</head>
+<body>
+<p><a href="index.html">Media test pages</a></p>
+<h1>The spinner over a waiting video</h1>
+<p>Two videos with controls, played in the page. A video that waits for data shows the spinner at its
+middle: before its first picture, after a seek to a part that isn't loaded, or when the connection
+stalls. It comes in after about 4 s of waiting, or 1 s after a play, and turns an Out animation of about
+1.3 s when the data comes. A short wait shows nothing.</p>
+<p>Things to try: play and seek far ahead with To 30 s; pause while it waits and watch Out play; scroll
+the page while one spins and see it stay on its video; stall one video and see the other's spinner
+stay hidden; take the connection down mid-play. BISCOTTI_WEB_INLINE_SPINNER=0 turns the spinner
+off.</p>
+<video controls playsinline src="https://media.w3.org/2010/05/sintel/trailer.mp4" width="640" height="272"></video>
+<div class="spacer">Scroll room</div>
+<video controls playsinline src="https://media.w3.org/2010/05/bunny/trailer.mp4" width="400" height="224"></video>
+<div class="spacer">Scroll room</div>
+</body>
+</html>

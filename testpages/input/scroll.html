@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Scrolling, the bars and the page's edges</title>
+<style>
+body { margin: 0; font: 28px sans-serif; background: #fff; color: #000; width: 2600px; }
+.edge { box-sizing: border-box; height: 64px; border: 6px solid #d00; background: #fdd; padding: 8px 16px; width: 1280px; }
+.row { height: 48px; line-height: 48px; padding-left: 16px; white-space: nowrap; }
+.row:nth-child(odd) { background: #eef; }
+.ruler { white-space: nowrap; height: 48px; line-height: 48px; }
+.ruler span { display: inline-block; width: 200px; border-left: 2px solid #888; padding-left: 6px; box-sizing: border-box; }
+#spin { width: 120px; height: 120px; margin: 24px 16px; background: #08c; will-change: transform; animation: spin 4s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<div class="edge" id="first">First line. All of this red box shows below the top bar.</div>
+<div class="ruler" id="ruler"></div>
+<div id="spin"></div>
+<div id="rows"></div>
+<div class="edge" id="last">Last line. All of this red box shows above the toolbar.</div>
+<script>
+// 160 numbered rows make the page about 12 views tall, and the 2600 px body twice as wide as the
+// view, so both bars have somewhere to go. The spinning square has a layer of its own, which makes
+// the page a composited one.
+var rows = document.getElementById("rows");
+for (var i = 1; i <= 160; ++i) {
+    var row = document.createElement("div");
+    row.className = "row";
+    row.textContent = "Row " + i + " of 160";
+    rows.appendChild(row);
+}
+var ruler = document.getElementById("ruler");
+for (var x = 0; x < 2600; x += 200) {
+    var mark = document.createElement("span");
+    mark.textContent = x + " px";
+    ruler.appendChild(mark);
+}
+</script>
+</body>
+</html>

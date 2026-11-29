@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Biscotti features</title>
+<style>
+body { font: 16px/1.35 sans-serif; margin: 16px 24px; color: #222; background: #fff; }
+h1 { font-size: 24px; margin: 0 0 4px; }
+h2 { font-size: 18px; margin: 18px 0 4px; }
+table { border-collapse: collapse; width: 100%; }
+td { padding: 2px 8px 2px 0; border-bottom: 1px solid #ddd; vertical-align: top; }
+td.s { width: 5em; font-weight: bold; }
+td.n { width: 20em; }
+.have { color: #1a7f37; }
+.partial { color: #9a6700; }
+.missing { color: #666; }
+.broken { color: #cf222e; }
+pre { white-space: pre-wrap; word-break: break-all; font-size: 12px; background: #f4f4f4; padding: 8px; }
+#summary { font-weight: bold; }
+</style>
+</head>
+<body>
+<h1>Biscotti features</h1>
+<p id="stamp">Running.</p>
+<p id="summary"></p>
+<div id="rows"></div>
+<h2>JSON</h2>
+<pre id="json"></pre>
+<script>
+// Feature probe and conformance check. One self-contained page, no network, plain ES2017 syntax so it
+// loads on the oldest path. Each row is a typeof check and, where a call is safe, one call. A row is
+// have (present and the call worked), partial (present, with a note), missing (not there) or broken
+// (there, but the call threw, timed out or gave the wrong answer). A note starting "info: " is a have. Output goes to the table, to
+// window.biscottiFeatures and to the console as "biscotti-features" lines, which log.txt carries.
+(function () {
+    'use strict';
+    var VERSION = 3;
+    var TIMEOUT = 3000;
+    var rows = [];
+
+    function getPath(path) {
+        var obj = window;
+        var parts = path.split('.');
+        for (var i = 0; i < parts.length; i++) {
+            if (obj === null || obj === undefined) return undefined;
+            try { obj = obj[parts[i]]; } catch (e) { return undefined; }
+        }
+        return obj;
+    }
+    function present(path) { return typeof getPath(path) !== 'undefined'; }
+    function syntax(src) { new Function(src); return true; }
+    function regexp(src, flags) { new RegExp(src, flags); return true; }
+    function sameJSON(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+    function withTimeout(promise, ms) {
+        return new Promise(function (resolve, reject) {
+            var t = setTimeout(function () { reject(new Error('timed out')); }, ms);
+            promise.then(function (v) { clearTimeout(t); resolve(v); }, function (e) { clearTimeout(t); reject(e); });
+        });
+    }
+
+    // A row: group, name, the global it needs (or null), and a call. The call returns true for have,
+    // false for broken, a string for partial (the note), or a promise of those. No call: typeof only.
+    function row(group, name, need, call) {
+        rows.push({ group: group, name: name, need: need, call: call || null });
+    }
+    function rowMany(group, list, call) {
+        list.forEach(function (path) { row(group, path, path, call ? function () { return call(path); } : null); });
+    }
+
+    // ES built-ins, ES2022 to ES2026.
+    row('es', 'Array.prototype.at', 'Array.prototype.at', function () { return [1, 2, 3].at(-1) === 3; });
+    row('es', 'Array.prototype.flat', 'Array.prototype.flat', function () { return sameJSON([1, [2, [3]]].flat(2), [1, 2, 3]); });
+    row('es', 'Array.prototype.flatMap', 'Array.prototype.flatMap', function () { return sameJSON([1, 2].flatMap(function (x) { return [x, x]; }), [1, 1, 2, 2]); });
+    row('es', 'Array.prototype.findLast', 'Array.prototype.findLast', function () { return [1, 2, 3].findLast(function (x) { return x < 3; }) === 2; });
+    row('es', 'Array.prototype.findLastIndex', 'Array.prototype.findLastIndex', function () { return [1, 2, 3].findLastIndex(function (x) { return x < 3; }) === 1; });
+    row('es', 'Array.prototype.toSorted', 'Array.prototype.toSorted', function () { return sameJSON([3, 1, 2].toSorted(), [1, 2, 3]); });
+    row('es', 'Array.prototype.toReversed', 'Array.prototype.toReversed', function () { return sameJSON([1, 2].toReversed(), [2, 1]); });
+    row('es', 'Array.prototype.toSpliced', 'Array.prototype.toSpliced', function () { return sameJSON([1, 2, 3].toSpliced(1, 1), [1, 3]); });
+    row('es', 'Array.prototype.with', 'Array.prototype.with', function () { return sameJSON([1, 2].with(0, 9), [9, 2]); });
+    row('es', 'Array.fromAsync', 'Array.fromAsync', function () {
+        return Array.fromAsync([1, 2]).then(function (a) { return sameJSON(a, [1, 2]); });
+    });
+    row('es', 'Object.hasOwn', 'Object.hasOwn', function () { return Object.hasOwn({ a: 1 }, 'a'); });
+    row('es', 'Object.fromEntries', 'Object.fromEntries', function () { return Object.fromEntries([['a', 1]]).a === 1; });
+    row('es', 'Object.groupBy', 'Object.groupBy', function () { return Object.groupBy([1, 2, 3], function (x) { return x % 2 ? 'o' : 'e'; }).o.length === 2; });
+    row('es', 'Map.groupBy', 'Map.groupBy', function () { return Map.groupBy([1, 2, 3], function (x) { return x % 2; }).get(1).length === 2; });
+    row('es', 'String.prototype.at', 'String.prototype.at', function () { return 'abc'.at(-1) === 'c'; });
+    row('es', 'String.prototype.replaceAll', 'String.prototype.replaceAll', function () { return 'aa'.replaceAll('a', 'b') === 'bb'; });
+    row('es', 'String.prototype.matchAll', 'String.prototype.matchAll', function () { return Array.from('a1b2'.matchAll(/\d/g)).length === 2; });
+    row('es', 'String.prototype.isWellFormed', 'String.prototype.isWellFormed', function () { return 'a'.isWellFormed() && !'\ud800'.isWellFormed(); });
+    row('es', 'String.prototype.toWellFormed', 'String.prototype.toWellFormed', function () { return '\ud800'.toWellFormed() === '\ufffd'; });
+    row('es', 'Promise.allSettled', 'Promise.allSettled', function () {
+        return Promise.allSettled([Promise.reject(1)]).then(function (r) { return r[0].status === 'rejected'; });
+    });
+    row('es', 'Promise.any', 'Promise.any', function () { return Promise.any([Promise.reject(1), Promise.resolve(2)]).then(function (v) { return v === 2; }); });
+    row('es', 'Promise.withResolvers', 'Promise.withResolvers', function () {
+        var r = Promise.withResolvers();
+        r.resolve(3);
+        return r.promise.then(function (v) { return v === 3; });
+    });
+    row('es', 'Promise.try', 'Promise.try', function () { return Promise.try(function () { return 4; }).then(function (v) { return v === 4; }); });
+    row('es', 'Promise.prototype.finally', 'Promise.prototype.finally', function () {
+        var hit = false;
+        return Promise.resolve(1).finally(function () { hit = true; }).then(function () { return hit; });
+    });
+    row('es', 'Set methods (union)', 'Set.prototype.union', function () { return new Set([1]).union(new Set([2])).size === 2; });
+    row('es', 'Set methods (intersection)', 'Set.prototype.intersection', function () { return new Set([1, 2]).intersection(new Set([2])).size === 1; });
+    row('es', 'Iterator helpers', 'Iterator', function () { return sameJSON([1, 2, 3].values().map(function (x) { return x * 2; }).toArray(), [2, 4, 6]); });
+    row('es', 'structuredClone', 'structuredClone', function () {
+        var src = { a: [1, 2], d: new Date(0), m: new Map([[1, 2]]) };
+        var c = structuredClone(src);
+        return c !== src && c.a !== src.a && c.d.getTime() === 0 && c.m.get(1) === 2;
+    });
+    row('es', 'WeakRef', 'WeakRef', function () { var o = {}; return new WeakRef(o).deref() === o; });
+    row('es', 'FinalizationRegistry', 'FinalizationRegistry', function () { new FinalizationRegistry(function () {}); return true; });
+    row('es', 'AggregateError', 'AggregateError', function () { return new AggregateError([1], 'x').errors.length === 1; });
+    row('es', 'Error cause', 'Error', function () { return new Error('a', { cause: 1 }).cause === 1; });
+    row('es', 'Error.isError', 'Error.isError', function () { return Error.isError(new Error('a')); });
+    row('es', 'BigInt', 'BigInt', function () { return BigInt(2) ** BigInt(64) === BigInt('18446744073709551616'); });
+    row('es', 'BigInt64Array', 'BigInt64Array', function () { var a = new BigInt64Array(1); a[0] = BigInt(-1); return a[0] === BigInt(-1); });
+    row('es', 'globalThis', 'globalThis', function () { return globalThis === window; });
+    row('es', 'Atomics', 'Atomics', function () { var a = new Int32Array(new ArrayBuffer(4)); Atomics.add(a, 0, 2); return Atomics.load(a, 0) === 2; });
+    row('es', 'Atomics.waitAsync', 'Atomics.waitAsync');
+    row('es', 'SharedArrayBuffer', 'SharedArrayBuffer', function () { return new SharedArrayBuffer(8).byteLength === 8; });
+    row('es', 'ArrayBuffer resize', 'ArrayBuffer.prototype.resize', function () { var b = new ArrayBuffer(4, { maxByteLength: 8 }); b.resize(8); return b.byteLength === 8; });
+    row('es', 'ArrayBuffer transfer', 'ArrayBuffer.prototype.transfer', function () { var b = new ArrayBuffer(4); var c = b.transfer(); return c.byteLength === 4 && b.byteLength === 0; });
+    row('es', 'Float16Array', 'Float16Array', function () { var a = new Float16Array(1); a[0] = 1.5; return a[0] === 1.5; });
+    row('es', 'Uint8Array.fromBase64', 'Uint8Array.fromBase64', function () { return Uint8Array.fromBase64('AQI=').length === 2; });
+    row('es', 'Math.f16round', 'Math.f16round', function () { return Math.f16round(1.5) === 1.5; });
+    row('es', 'JSON.rawJSON', 'JSON.rawJSON', function () { return JSON.stringify({ a: JSON.rawJSON('1') }) === '{"a":1}'; });
+    row('es', 'RegExp.escape', 'RegExp.escape', function () { return RegExp.escape('a.b') !== 'a.b'; });
+    row('es', 'Symbol.asyncIterator', 'Symbol.asyncIterator');
+    row('es', 'Symbol.dispose', 'Symbol.dispose');
+    row('es', 'Temporal', 'Temporal', function () { return Temporal.PlainDate.from('2026-10-05').year === 2026; });
+    row('es', 'Intl.DurationFormat', 'Intl.DurationFormat');
+
+    // Syntax, tried with the Function constructor so this file stays ES2017.
+    var syn = {
+        'optional chaining': 'return ({a: 1})?.a',
+        'nullish coalescing': 'return null ?? 1',
+        'logical assignment': 'var a = null; a ??= 1; return a',
+        'class fields': 'class A { x = 1 }; return new A().x',
+        'private fields': 'class A { #x = 1; get() { return this.#x } }; return new A().get()',
+        'private in': 'class A { #x; static has(o) { return #x in o } }; return A.has(new A())',
+        'static blocks': 'class A { static { A.x = 1 } }; return A.x',
+        'numeric separators': 'return 1_000',
+        'async generators': 'async function* g() { yield 1 }; return g',
+        'for await': 'async function f() { for await (var x of []) {} }; return f',
+        'BigInt literal': 'return 1n',
+        'object spread': 'var a = {x: 1}; return {...a}',
+        'optional catch binding': 'try {} catch {} return 1',
+        'dynamic import()': 'return typeof import',
+        'regexp lookbehind': 'return /(?<=a)b/.test("ab")',
+        'regexp named groups': 'return /(?<n>a)/.exec("a").groups.n',
+        'regexp dotAll': 'return /a.b/s.test("a\\nb")',
+        'regexp d flag': 'return /a/d.hasIndices',
+        'regexp v flag': 'return /[\\p{L}--[a-z]]/v.unicodeSets',
+        'regexp unicode property': 'return /\\p{L}/u.test("a")',
+        'using declaration': 'using x = null; return 1',
+        'decorators': 'function d() {}; class A { @d m() {} }; return A'
+    };
+    Object.keys(syn).forEach(function (name) {
+        var body = syn[name];
+        if (name === 'dynamic import()') body = 'return typeof (function () { return import("data:text/javascript,0"); })';
+        row('syntax', name, null, function () {
+            try { return syntax(body) ? true : false; } catch (e) {
+                if (e instanceof SyntaxError) return null;
+                throw e;
+            }
+        });
+    });
+
+    // Web APIs.
+    // An observer row passes when its callback runs once for a change it was asked to watch.
+    function observed(make, start) {
+        return withTimeout(new Promise(function (resolve) {
+            var o = make(function () { o.disconnect(); resolve(true); });
+            start(o);
+        }), TIMEOUT);
+    }
+    row('web', 'ResizeObserver', 'ResizeObserver', function () { return observed(function (cb) { return new ResizeObserver(cb); }, function (o) { o.observe(document.body); }); });
+    row('web', 'IntersectionObserver', 'IntersectionObserver', function () { return observed(function (cb) { return new IntersectionObserver(cb); }, function (o) { o.observe(document.body); }); });
+    row('web', 'MutationObserver', 'MutationObserver', function () {
+        return observed(function (cb) { return new MutationObserver(cb); }, function (o) {
+            var el = document.createElement('i');
+            o.observe(el, { attributes: true });
+            el.setAttribute('x', '1');
+        });
+    });
+    row('web', 'AbortController', 'AbortController', function () { var c = new AbortController(); c.abort(); return c.signal.aborted; });
+    row('web', 'AbortSignal.timeout', 'AbortSignal.timeout', function () { return AbortSignal.timeout(1000) instanceof AbortSignal; });
+    row('web', 'AbortSignal.any', 'AbortSignal.any', function () { return AbortSignal.any([new AbortController().signal]) instanceof AbortSignal; });
+    row('web', 'AbortSignal.abort', 'AbortSignal.abort', function () { return AbortSignal.abort().aborted; });
+    row('web', 'URL', 'URL', function () { return new URL('http://a/b?c=1').searchParams.get('c') === '1'; });
+    row('web', 'URL.canParse', 'URL.canParse', function () { return URL.canParse('http://a') && !URL.canParse('x'); });
+    row('web', 'URLPattern', 'URLPattern', function () { return new URLPattern({ pathname: '/a/:id' }).test('http://x/a/1'); });
+    row('web', 'URLSearchParams', 'URLSearchParams', function () { return new URLSearchParams('a=1&b=2').get('b') === '2'; });
+    row('web', 'fetch', 'fetch', function () {
+        return typeof Request === 'function' && typeof Response === 'function' && typeof Headers === 'function'
+            ? withTimeout(fetch('data:text/plain,ok').then(function (r) { return r.text(); }).then(function (t) { return t === 'ok'; }), TIMEOUT)
+            : 'no Request, Response or Headers';
+    });
+    row('web', 'WebSocket', 'WebSocket', function () {
+        return typeof WebSocket.CONNECTING === 'number' && WebSocket.OPEN === 1 ? true : 'constants differ';
+    });
+    row('web', 'EventSource', 'EventSource');
+    row('web', 'XMLHttpRequest', 'XMLHttpRequest', function () { var x = new XMLHttpRequest(); return typeof x.open === 'function'; });
+    row('web', 'TextEncoder', 'TextEncoder', function () { return new TextEncoder().encode('\u00e9').length === 2; });
+    row('web', 'TextDecoder', 'TextDecoder', function () { return new TextDecoder().decode(new Uint8Array([0xc3, 0xa9])) === '\u00e9'; });
+    row('web', 'TextDecoderStream', 'TextDecoderStream');
+    row('web', 'queueMicrotask', 'queueMicrotask', function () {
+        return withTimeout(new Promise(function (res) { queueMicrotask(function () { res(true); }); }), TIMEOUT);
+    });
+    row('web', 'requestIdleCallback', 'requestIdleCallback', function () {
+        return withTimeout(new Promise(function (res) { requestIdleCallback(function () { res(true); }, { timeout: 500 }); }), TIMEOUT);
+    });
+    row('web', 'requestAnimationFrame', 'requestAnimationFrame', function () {
+        return withTimeout(new Promise(function (res) { requestAnimationFrame(function () { res(true); }); }), TIMEOUT);
+    });
+    row('web', 'MessageChannel', 'MessageChannel', function () {
+        return withTimeout(new Promise(function (res) {
+            var c = new MessageChannel();
+            c.port1.onmessage = function (e) { c.port1.close(); res(e.data === 1); };
+            c.port2.postMessage(1);
+        }), TIMEOUT);
+    });
+    row('web', 'BroadcastChannel', 'BroadcastChannel', function () {
+        return withTimeout(new Promise(function (res) {
+            var a = new BroadcastChannel('biscotti-features');
+            var b = new BroadcastChannel('biscotti-features');
+            b.onmessage = function (e) { a.close(); b.close(); res(e.data === 'x'); };
+            a.postMessage('x');
+        }), TIMEOUT);
+    });
+    row('web', 'Web Locks', 'navigator.locks', function () {
+        return withTimeout(navigator.locks.request('biscotti-features', function () { return 1; }).then(function (v) { return v === 1; }), TIMEOUT);
+    });
+    row('web', 'Web Workers', 'Worker', function () {
+        return withTimeout(new Promise(function (res) {
+            var url = URL.createObjectURL(new Blob(['postMessage(1)'], { type: 'text/javascript' }));
+            var w = new Worker(url);
+            w.onmessage = function (e) { w.terminate(); URL.revokeObjectURL(url); res(e.data === 1); };
+            w.onerror = function () { res(false); };
+        }), TIMEOUT);
+    });
+    row('web', 'Streams (ReadableStream)', 'ReadableStream', function () {
+        var rs = new ReadableStream({ start: function (c) { c.enqueue(1); c.enqueue(2); c.close(); } });
+        var r = rs.getReader();
+        return withTimeout(r.read().then(function (a) { return r.read().then(function (b) { return a.value === 1 && b.value === 2; }); }), TIMEOUT);
+    });
+    row('web', 'Streams (WritableStream)', 'WritableStream', function () {
+        var got = [];
+        var ws = new WritableStream({ write: function (c) { got.push(c); } });
+        var w = ws.getWriter();
+        return withTimeout(w.write(1).then(function () { return w.close(); }).then(function () { return got.length === 1; }), TIMEOUT);
+    });
+    row('web', 'Streams (TransformStream)', 'TransformStream', function () {
+        var ts = new TransformStream();
+        var w = ts.writable.getWriter();
+        w.write(5);
+        w.close();
+        return withTimeout(ts.readable.getReader().read().then(function (a) { return a.value === 5; }), TIMEOUT);
+    });
+    row('web', 'Streams (pipeThrough, async iteration)', 'ReadableStream.prototype.pipeThrough', function () {
+        return typeof ReadableStream.prototype[Symbol.asyncIterator] === 'function' ? true : 'no async iteration';
+    });
+    row('web', 'Streams (byte stream)', 'ReadableStreamBYOBReader', function () {
+        var rs = new ReadableStream({ type: 'bytes', start: function (c) { c.enqueue(new Uint8Array([1, 2])); c.close(); } });
+        var r = rs.getReader({ mode: 'byob' });
+        return withTimeout(r.read(new Uint8Array(2)).then(function (a) { return a.value.length === 2; }), TIMEOUT);
+    });
+    row('web', 'CompressionStream', 'CompressionStream');
+    row('web', 'Blob', 'Blob', function () {
+        return withTimeout(new Blob(['ab']).text().then(function (t) { return t === 'ab'; }), TIMEOUT);
+    });
+    row('web', 'FileReader', 'FileReader');
+    row('web', 'crypto.getRandomValues', 'crypto.getRandomValues', function () {
+        var a = new Uint8Array(16); crypto.getRandomValues(a);
+        for (var i = 0; i < 16; i++) if (a[i]) return true;
+        return false;
+    });
+    row('web', 'crypto.randomUUID', 'crypto.randomUUID', function () { return /^[0-9a-f-]{36}$/.test(crypto.randomUUID()); });
+    row('web', 'WebCrypto subtle digest', 'crypto.subtle', function () {
+        return withTimeout(crypto.subtle.digest('SHA-256', new Uint8Array([97, 98, 99])).then(function (d) {
+            var h = Array.prototype.map.call(new Uint8Array(d), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+            return h === 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+        }), TIMEOUT);
+    });
+    row('web', 'WebCrypto subtle AES-GCM', 'crypto.subtle', function () {
+        var s = crypto.subtle;
+        return withTimeout(s.generateKey({ name: 'AES-GCM', length: 128 }, false, ['encrypt', 'decrypt']).then(function (k) {
+            var iv = new Uint8Array(12);
+            return s.encrypt({ name: 'AES-GCM', iv: iv }, k, new Uint8Array([1, 2, 3])).then(function (c) {
+                return s.decrypt({ name: 'AES-GCM', iv: iv }, k, c).then(function (p) { return new Uint8Array(p).length === 3; });
+            });
+        }), TIMEOUT);
+    });
+    row('web', 'WebCrypto subtle ECDSA', 'crypto.subtle', function () {
+        return withTimeout(crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']).then(function () { return true; }), TIMEOUT);
+    });
+    row('web', 'MediaCapabilities', 'navigator.mediaCapabilities', function () {
+        return withTimeout(navigator.mediaCapabilities.decodingInfo({
+            type: 'file', video: { contentType: 'video/mp4; codecs="avc1.64001f"', width: 1280, height: 720, bitrate: 2000000, framerate: 30 }
+        }).then(function (r) {
+            if (typeof r.supported !== 'boolean') return false;
+            return r.supported ? true : 'supported is false for 720p30 H.264 High';
+        }), TIMEOUT);
+    });
+    row('web', 'MediaSource', 'MediaSource', function () { return typeof MediaSource.isTypeSupported === 'function' && typeof MediaSource.isTypeSupported('video/mp4; codecs="avc1.64001f"') === 'boolean'; });
+    row('web', 'MediaSession', 'navigator.mediaSession');
+    row('web', 'Web Audio', 'AudioContext', function () { return typeof AudioContext.prototype.createGain === 'function'; });
+    row('web', 'Gamepad API', 'navigator.getGamepads', function () {
+        var pads = navigator.getGamepads();
+        if (!Array.isArray(pads) && typeof pads.length !== 'number') return false;
+        for (var i = 0; i < pads.length; i++) if (pads[i]) return true;
+        return 'no connected controller observed';
+    });
+    row('web', 'localStorage', 'localStorage', function () { localStorage.setItem('biscotti-features', '1'); var ok = localStorage.getItem('biscotti-features') === '1'; localStorage.removeItem('biscotti-features'); return ok; });
+    row('web', 'IndexedDB', 'indexedDB', function () {
+        return withTimeout(new Promise(function (res) {
+            var r = indexedDB.open('biscotti-features', 1);
+            r.onerror = function () { res(false); };
+            r.onsuccess = function () { r.result.close(); indexedDB.deleteDatabase('biscotti-features'); res(true); };
+        }), TIMEOUT);
+    });
+    row('web', 'Cache API', 'caches');
+    row('web', 'Owned cache subset', '__biscottiCacheShimEnabled', function () {
+        return withTimeout(new Promise(function (resolve, reject) {
+            if (window.biscottiCaches) { resolve(); return; }
+            var script = document.createElement('script');
+            script.src = 'cache-shim.js';
+            script.onload = resolve;
+            script.onerror = function () { resolve('cache-shim.js is not beside this page'); };
+            document.head.appendChild(script);
+        }).then(function (note) {
+            if (note) return note;
+            if (!window.biscottiCaches) return 'cache-shim.js did not install biscottiCaches';
+            var name = 'biscotti-owned-probe-' + Date.now();
+            var request = new Request('https://cache-probe.invalid/item');
+            return biscottiCaches.open(name).then(function (cache) {
+                return cache.put(request, new Response('ok')).then(function () { return cache.match(request); });
+            }).then(function (response) {
+                return response.text();
+            }).then(function (body) {
+                return biscottiCaches.delete(name).then(function (removed) {
+                    return body === 'ok' && removed ? 'bounded open, match, put, delete and keys over IndexedDB, not the full Cache API' : false;
+                });
+            });
+        }), TIMEOUT);
+    });
+    row('web', 'Service Workers', 'navigator.serviceWorker');
+    row('web', 'Notification', 'Notification');
+    row('web', 'Clipboard API', 'navigator.clipboard');
+    row('web', 'Fullscreen API', 'Element.prototype.requestFullscreen');
+    row('web', 'Pointer events', 'PointerEvent');
+    row('web', 'Touch events', 'TouchEvent');
+    row('web', 'matchMedia', 'matchMedia', function () { return typeof matchMedia('(min-width: 1px)').matches === 'boolean'; });
+    row('web', 'CustomElements', 'customElements', function () { return typeof customElements.define === 'function'; });
+    row('web', 'Shadow DOM', 'Element.prototype.attachShadow', function () { return document.createElement('div').attachShadow({ mode: 'open' }) !== null; });
+    row('web', '<dialog>', 'HTMLDialogElement');
+    row('web', 'Canvas 2D', 'CanvasRenderingContext2D', function () { return document.createElement('canvas').getContext('2d') !== null; });
+    row('web', 'OffscreenCanvas', 'OffscreenCanvas');
+    row('web', 'WebGL', 'WebGLRenderingContext', function () { return document.createElement('canvas').getContext('webgl') ? true : 'context refused'; });
+    row('web', 'WebGL2', 'WebGL2RenderingContext', function () { return document.createElement('canvas').getContext('webgl2') ? true : 'context refused'; });
+    row('web', 'createImageBitmap', 'createImageBitmap');
+    row('web', 'performance.now', 'performance.now', function () { return typeof performance.now() === 'number'; });
+    row('web', 'PerformanceObserver', 'PerformanceObserver');
+    row('web', 'navigator.onLine', 'navigator.onLine');
+    row('web', 'Visual viewport', 'visualViewport');
+    row('web', 'EventTarget constructor', 'EventTarget', function () { var t = new EventTarget(); var hit = false; t.addEventListener('x', function () { hit = true; }); t.dispatchEvent(new Event('x')); return hit; });
+    row('web', 'CustomEvent', 'CustomEvent', function () { return new CustomEvent('x', { detail: 1 }).detail === 1; });
+    row('web', 'Element.prototype.closest', 'Element.prototype.closest');
+    row('web', 'Element.prototype.replaceChildren', 'Element.prototype.replaceChildren');
+    row('web', 'DOMParser', 'DOMParser', function () { return new DOMParser().parseFromString('<a>1</a>', 'text/xml').documentElement.nodeName === 'a'; });
+    row('web', 'Date.now against performance.now', 'Date.now', function () { return Math.abs(Date.now() - (performance.timeOrigin + performance.now())) < 5000 ? true : 'clocks differ by over 5 s'; });
+
+    // Intl.
+    row('intl', 'Intl.DateTimeFormat', 'Intl.DateTimeFormat', function () { return new Intl.DateTimeFormat('en-US', { timeZone: 'UTC' }).format(new Date(0)) === '1/1/1970'; });
+    row('intl', 'Intl.DateTimeFormat time zone', 'Intl.DateTimeFormat', function () {
+        var f = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hour12: false });
+        return f.format(new Date(Date.UTC(2026, 0, 1, 12))) === '07';
+    });
+    row('intl', 'Date local time zone', 'Intl.DateTimeFormat', function () {
+        var zone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+        var january = -new Date(Date.UTC(2026, 0, 15, 12)).getTimezoneOffset();
+        var july = -new Date(Date.UTC(2026, 6, 15, 12)).getTimezoneOffset();
+        return 'info: ' + zone + ', ' + january + ' min in January, ' + july + ' in July';
+    });
+    row('intl', 'Intl.NumberFormat', 'Intl.NumberFormat', function () { return new Intl.NumberFormat('en-US').format(1234.5) === '1,234.5'; });
+    row('intl', 'Intl.NumberFormat compact', 'Intl.NumberFormat', function () { return new Intl.NumberFormat('en-US', { notation: 'compact' }).format(1200) === '1.2K'; });
+    row('intl', 'Intl.PluralRules', 'Intl.PluralRules', function () { return new Intl.PluralRules('en-US').select(1) === 'one'; });
+    row('intl', 'Intl.RelativeTimeFormat', 'Intl.RelativeTimeFormat', function () { return new Intl.RelativeTimeFormat('en', { numeric: 'auto' }).format(-1, 'day') === 'yesterday'; });
+    row('intl', 'Intl.ListFormat', 'Intl.ListFormat', function () { return new Intl.ListFormat('en', { type: 'conjunction' }).format(['a', 'b', 'c']) === 'a, b, and c'; });
+    row('intl', 'Intl.Segmenter', 'Intl.Segmenter', function () { return Array.from(new Intl.Segmenter('en').segment('a\u0301b')).length === 2; });
+    row('intl', 'Intl.DisplayNames', 'Intl.DisplayNames', function () { return new Intl.DisplayNames('en', { type: 'region' }).of('US') === 'United States'; });
+    row('intl', 'Intl.Locale', 'Intl.Locale', function () { return new Intl.Locale('en-Latn-US').language === 'en'; });
+    row('intl', 'Intl.Collator', 'Intl.Collator', function () { return new Intl.Collator('en').compare('a', 'b') < 0; });
+    row('intl', 'Intl.supportedValuesOf', 'Intl.supportedValuesOf', function () { return Intl.supportedValuesOf('timeZone').length > 0; });
+    row('intl', 'String.prototype.normalize', 'String.prototype.normalize', function () { return 'e\u0301'.normalize('NFC') === '\u00e9'; });
+    row('intl', 'toLocaleString', 'Number.prototype.toLocaleString', function () { return (1234.5).toLocaleString('en-US') === '1,234.5'; });
+
+    // CSS, by CSS.supports.
+    var css = [
+        ['grid', 'display', 'grid'], ['flex gap', 'gap', '1px'], ['aspect-ratio', 'aspect-ratio', '1 / 1'],
+        ['custom properties', '--a', '1'], ['clamp()', 'width', 'clamp(1px, 2px, 3px)'], ['min() and max()', 'width', 'min(1px, 2px)'],
+        ['inset', 'inset', '0'], ['position sticky', 'position', 'sticky'], ['overflow clip', 'overflow', 'clip'],
+        ['backdrop-filter', 'backdrop-filter', 'blur(1px)'], ['color-mix()', 'color', 'color-mix(in srgb, red, blue)'],
+        ['scroll-snap', 'scroll-snap-type', 'x mandatory'], ['accent-color', 'accent-color', 'red'],
+        ['content-visibility', 'content-visibility', 'auto'], ['container-type', 'container-type', 'inline-size'],
+        ['text-wrap', 'text-wrap', 'balance'], ['dvh units', 'height', '1dvh'], ['logical properties', 'margin-inline', '1px'],
+        ['mask', 'mask-image', 'linear-gradient(black, transparent)'], ['will-change', 'will-change', 'transform']
+    ];
+    css.forEach(function (c) {
+        row('css', c[0], 'CSS.supports', function () { return CSS.supports(c[1], c[2]) ? true : null; });
+    });
+    [['selector :is()', ':is(a, b)'], ['selector :where()', ':where(a)'], ['selector :has()', ':has(a)'],
+        ['selector :focus-visible', ':focus-visible'], ['selector :not(list)', ':not(a, b)']].forEach(function (c) {
+        row('css', c[0], 'CSS.supports', function () { return CSS.supports('selector(' + c[1] + ')') ? true : null; });
+    });
+    row('css', '@layer', 'CSSLayerBlockRule');
+    row('css', '@container', 'CSSContainerRule');
+    row('css', 'CSS.escape', 'CSS.escape', function () { return CSS.escape('a b') === 'a\\ b'; });
+    row('css', 'CSS Typed OM', 'CSSStyleValue');
+    row('css', 'CSS.registerProperty', 'CSS.registerProperty');
+
+    // Typed arrays and byte order. The console is big-endian; a library that assumes little-endian
+    // breaks, so the answer is a row of its own.
+    var byteOrder = (function () {
+        var u8 = new Uint8Array(new Uint32Array([0x01020304]).buffer);
+        var s = Array.prototype.join.call(u8, '');
+        return s === '4321' ? 'little' : (s === '1234' ? 'big' : 'unknown');
+    })();
+    row('bytes', 'typed array byte order', null, function () { return byteOrder === 'unknown' ? false : 'info: ' + byteOrder + ' endian'; });
+    // The two forms a library uses to tell, and the Float64 one catches a storage flip that covers
+    // the integer kinds but not the floats. With WEBKIT_TYPED_ARRAY_LE on, both read little.
+    row('bytes', 'Uint16 byte order', 'Uint16Array', function () {
+        var le = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+        return 'info: typed arrays: ' + (le ? 'little' : 'big') + '-endian';
+    });
+    row('bytes', 'Float64 byte order', 'Float64Array', function () {
+        var le = new Uint8Array(new Float64Array([1]).buffer)[7] === 0x3f;
+        var uint16Le = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+        if (le !== uint16Le) return false;
+        return 'info: Float64 ' + (le ? 'little' : 'big') + '-endian';
+    });
+    row('bytes', 'WebAssembly', 'WebAssembly', function () {
+        return 'info: typeof WebAssembly is ' + typeof WebAssembly;
+    });
+    // Hand-assembled modules: add(a, b), and s() doing i32.store of 0x01020304 at 0 in exported memory m.
+    row('bytes', 'WebAssembly add', 'WebAssembly.Instance', function () {
+        var add = [0, 97, 115, 109, 1, 0, 0, 0, 1, 7, 1, 96, 2, 127, 127, 1, 127, 3, 2, 1, 0, 7, 7, 1, 3, 97, 100, 100, 0, 0,
+            10, 9, 1, 7, 0, 32, 0, 32, 1, 106, 11];
+        return new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array(add))).exports.add(2, 3) === 5;
+    });
+    // Wasm memory is little-endian whatever the host, so the Int32Array view only agrees when typed
+    // arrays are little-endian too.
+    row('bytes', 'WebAssembly memory byte order', 'WebAssembly.Instance', function () {
+        var mem = [0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 5, 3, 1, 0, 1, 7, 9, 2, 1, 109, 2, 0, 1, 115, 0, 0,
+            10, 14, 1, 12, 0, 65, 0, 65, 132, 134, 136, 8, 54, 2, 0, 11];
+        var e = new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array(mem))).exports;
+        e.s();
+        var bytes = Array.prototype.join.call(new Uint8Array(e.m.buffer, 0, 4), ',');
+        return bytes === '4,3,2,1' && new Int32Array(e.m.buffer)[0] === 0x01020304;
+    });
+    row('bytes', 'DataView explicit order', 'DataView', function () {
+        var d = new DataView(new ArrayBuffer(4));
+        d.setUint32(0, 0x01020304, true);
+        var le = d.getUint8(0) === 4;
+        d.setUint32(0, 0x01020304, false);
+        return le && d.getUint8(0) === 1;
+    });
+    row('bytes', 'Float32 and Float64 bytes', 'Float32Array', function () {
+        var f = new Float32Array([1]);
+        var u = new Uint32Array(f.buffer)[0];
+        var g = new Float64Array([1]);
+        var h = new Uint32Array(g.buffer);
+        return u === 0x3f800000 && (byteOrder === 'big' ? h[0] === 0x3ff00000 : h[1] === 0x3ff00000);
+    });
+    row('bytes', 'unaligned typed array view', 'Uint16Array', function () {
+        var b = new ArrayBuffer(8);
+        new Uint8Array(b).set([1, 2, 3, 4, 5, 6, 7, 8]);
+        return new Uint16Array(b, 2, 1)[0] === (byteOrder === 'big' ? 0x0304 : 0x0403);
+    });
+    row('bytes', 'TextEncoder round trip', 'TextEncoder', function () {
+        var s = 'a\u00e9\u20ac\ud83d\ude00';
+        return new TextDecoder().decode(new TextEncoder().encode(s)) === s;
+    });
+    row('bytes', 'Math and number edges', 'Math.fround', function () {
+        return Math.fround(5.5) === 5.5 && Math.imul(65536, 65536) === 0 && Math.clz32(1) === 31 && 0.1 + 0.2 !== 0.3 && Number.MAX_SAFE_INTEGER === 9007199254740991;
+    });
+
+    // window.wiiu, cross-checked with its own has().
+    function leaves(obj, prefix, out) {
+        Object.keys(obj).forEach(function (k) {
+            var v = obj[k], name = prefix ? prefix + '.' + k : k;
+            if (v !== null && typeof v === 'object' && !Array.isArray(v)) { out.push([name, true]); leaves(v, name, out); }
+            else out.push([name, Array.isArray(v) ? v.length > 0 : v === true]);
+        });
+        return out;
+    }
+    row('wiiu', 'window.wiiu', 'wiiu', function () { return typeof window.wiiu === 'object' && window.wiiu !== null; });
+    row('wiiu', 'window.wiiu.version', 'wiiu.version', function () {
+        var v = window.wiiu.version;
+        return /^\d+\.\d+\.\d+$/.test(String(v)) && typeof v.major === 'number';
+    });
+    row('wiiu', 'window.wiiu.capabilities', 'wiiu.capabilities', function () {
+        return typeof window.wiiu.capabilities === 'object' && Object.isFrozen(window.wiiu.capabilities);
+    });
+    row('wiiu', 'window.wiiu.has', 'wiiu.has', function () {
+        var all = leaves(window.wiiu.capabilities || {}, '', []);
+        var bad = [];
+        all.forEach(function (p) { if (window.wiiu.has(p[0]) !== p[1]) bad.push(p[0]); });
+        if (window.wiiu.has('biscotti.no.such.capability') !== false) bad.push('unknown name');
+        if (window.wiiu.has('') !== false) bad.push('empty name');
+        return bad.length ? 'has() differs from capabilities: ' + bad.slice(0, 5).join(', ') : true;
+    });
+    row('wiiu', 'window.wiiu.player', 'wiiu.player', function () { return window.wiiu.has && window.wiiu.has('player') === (typeof window.wiiu.player === 'object' || typeof window.wiiu.player === 'function') ? true : 'capability and member disagree'; });
+
+    // The community post options. A row reads the version and the post member and never calls post.
+    // Whether the console accepts a field is unproven, so a row that is present says so as info.
+    ['thumbnail', 'bodyMemo', 'stamps', 'feeling', 'searchKeys'].forEach(function (field) {
+        row('wiiu', 'community.post ' + field, 'wiiu.community.post', function () {
+            var c = window.wiiu.community;
+            if (typeof c.post !== 'function') return false;
+            if (c.version < 3) return 'community version ' + c.version + ' has no ' + field;
+            return 'info: ' + field + ' is unproven on the console';
+        });
+    });
+
+    // Running.
+    function runRow(r) {
+        var out = { group: r.group, name: r.name, status: 'have', note: '' };
+        if (r.need !== null && !present(r.need)) {
+            out.status = 'missing';
+            console.error('biscotti-feature: missing ' + r.need);
+            return Promise.resolve(out);
+        }
+        if (!r.call) return Promise.resolve(out);
+        var v;
+        try { v = r.call(); } catch (e) {
+            out.status = 'broken'; out.note = String(e && e.message || e).slice(0, 80);
+            return Promise.resolve(out);
+        }
+        return Promise.resolve(v).then(function (res) {
+            if (res === true) out.status = 'have';
+            else if (res === false) out.status = 'broken';
+            else if (res === null) out.status = 'missing';
+            else if (/^info: /.test(res)) { out.status = 'have'; out.note = res.slice(6); }
+            else { out.status = 'partial'; out.note = String(res).slice(0, 80); }
+            return out;
+        }, function (e) {
+            out.status = 'broken'; out.note = String(e && e.message || e).slice(0, 80);
+            return out;
+        });
+    }
+
+    function run() {
+        var ua = navigator.userAgent;
+        var m = /AppleWebKit\/([\d.]+)/.exec(ua);
+        var wv = window.wiiu && window.wiiu.version ? String(window.wiiu.version) : 'none';
+        var results = [];
+        var chain = Promise.resolve();
+        rows.forEach(function (r) {
+            chain = chain.then(function () { return runRow(r); }).then(function (o) { results.push(o); });
+        });
+        return chain.then(function () {
+            var counts = { have: 0, partial: 0, missing: 0, broken: 0 };
+            results.forEach(function (o) { counts[o.status]++; });
+            return {
+                probe: VERSION,
+                webkit: m ? m[1] : 'unknown',
+                wiiu: wv,
+                byteOrder: byteOrder,
+                counts: counts,
+                total: results.length,
+                rows: results
+            };
+        });
+    }
+
+    function show(report) {
+        var c = report.counts;
+        var line = 'biscotti-features: probe ' + report.probe + ', WebKit ' + report.webkit + ', window.wiiu ' + report.wiiu + ', ' +
+            report.byteOrder + ' endian: ' + report.total + ' rows, ' + c.have + ' have, ' + c.partial + ' partial, ' + c.missing + ' missing, ' + c.broken + ' broken';
+        document.getElementById('stamp').textContent = 'Probe ' + report.probe + ', WebKit ' + report.webkit + ', window.wiiu ' + report.wiiu + ', ' + report.byteOrder + ' endian.';
+        document.getElementById('summary').textContent = c.have + ' have, ' + c.partial + ' partial, ' + c.missing + ' missing, ' + c.broken + ' broken, of ' + report.total + '.';
+        var names = { es: 'ECMAScript built-ins', syntax: 'Syntax', web: 'Web APIs', intl: 'Intl', css: 'CSS', bytes: 'Typed arrays and byte order', wiiu: 'window.wiiu' };
+        var html = '';
+        Object.keys(names).forEach(function (g) {
+            var list = report.rows.filter(function (o) { return o.group === g; });
+            html += '<h2>' + names[g] + '</h2><table>';
+            list.forEach(function (o) {
+                html += '<tr><td class="s ' + o.status + '">' + o.status + '</td><td class="n"></td><td></td></tr>';
+            });
+            html += '</table>';
+        });
+        var box = document.getElementById('rows');
+        box.innerHTML = html;
+        var tds = box.getElementsByTagName('tr');
+        var i = 0;
+        Object.keys(names).forEach(function (g) {
+            report.rows.forEach(function (o) {
+                if (o.group !== g) return;
+                var cells = tds[i++].getElementsByTagName('td');
+                cells[1].textContent = o.name;
+                cells[2].textContent = o.note;
+            });
+        });
+        var json = JSON.stringify({ probe: report.probe, webkit: report.webkit, wiiu: report.wiiu, byteOrder: report.byteOrder, counts: c,
+            rows: report.rows.map(function (o) { return [o.group, o.name, o.status, o.note]; }) });
+        document.getElementById('json').textContent = json;
+        console.log(line);
+        report.rows.forEach(function (o) {
+            if (o.status !== 'have') console.log('biscotti-features row: ' + o.status + ' ' + o.group + ' ' + o.name + (o.note ? ' (' + o.note + ')' : ''));
+        });
+        console.log('biscotti-features json: ' + json);
+        window.biscottiFeatures = report;
+        document.documentElement.setAttribute('data-features', 'done');
+    }
+
+    run().then(show, function (e) {
+        document.getElementById('stamp').textContent = 'The probe stopped: ' + e;
+        console.log('biscotti-features: probe stopped: ' + e);
+    });
+}());
+</script>
+</body>
+</html>

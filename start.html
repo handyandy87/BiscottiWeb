@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title><!-- StartPage_Title --></title>
+<style>
+    /* 1rem is a GamePad pixel, and the page sits under the top bar the way the console browser's
+       StartPage layout does, 854 by 448. */
+    html { font-size: calc(100vw / 854); height: 100%; }
+    body { margin: 0; height: 100%; background: #fff; font-family: sans-serif; overflow: hidden; }
+    #page { position: absolute; left: 0; top: 32rem; width: 854rem; height: 448rem; }
+    .line { position: absolute; left: 0; width: 286rem; height: 1rem; background: #b2b2b2; }
+    .favorite { position: absolute; left: 0; width: 275rem; height: 60rem; padding-left: 43rem; box-sizing: border-box; font-size: 16.5rem; line-height: 60rem; color: #323232; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .favorite .icon { position: absolute; left: 10rem; top: 17rem; width: 22rem; height: 22rem; padding: 2rem; border: 1rem solid #b4b4b4; border-radius: 3rem; background: #fff; }
+    /* The favorites, the divider and its arrow slide 290rem left together to fold the column away, in
+       the 20 frames the StartPage layout's InBm and OutBm take, with N_VisibleBm under N_Trans. The
+       favorites go invisible when the slide ends. The arrow flips halfway. */
+    #bm { position: absolute; left: 0; top: 0; width: 312rem; height: 448rem; visibility: visible; transition: visibility 0s; }
+    #page.folded #bm { visibility: hidden; transition: visibility 0s linear 333ms; }
+    #trans { position: absolute; left: 0; top: 0; width: 0; height: 448rem; transition: transform 333ms ease-in-out; }
+    #page.folded #trans { transform: translateX(-290rem); }
+    #divider { position: absolute; left: 311rem; top: 0; width: 2rem; height: 448rem; background: #b2b2b2; }
+    #arrow { position: absolute; left: 302rem; top: 190rem; width: 20rem; height: 20rem; }
+    #arrow svg { display: block; width: 20rem; height: 20rem; transition: transform 0s linear 167ms; }
+    #page.folded #arrow svg { transform: scaleX(-1); }
+    #arrowhit { position: absolute; left: 288rem; top: 0; width: 40rem; height: 448rem; }
+    #manual { position: absolute; left: 593rem; top: 243rem; width: 228rem; height: 44rem; box-sizing: border-box; border: 1rem solid #b4b4b4; border-radius: 8rem; background: linear-gradient(#ffffff, #f2f2f2 60%, #e8e8e8); box-shadow: 0 2rem 3rem rgba(0, 0, 0, 0.22); display: flex; align-items: center; justify-content: center; font-size: 19.5rem; color: #1e1e1e; text-decoration: none; }
+    #manual svg { width: 22rem; height: 26rem; margin-right: 10rem; }
+    #bookmarks-title { position: absolute; left: 14rem; top: 35.5rem; font-size: 17rem; line-height: 33rem; color: #b2b2b2; }
+    /* The date and its weekday sit in one line, the weekday after the date with a gap, so a wider font
+       pushes it right instead of over the last digit. */
+    #dateline { position: absolute; left: 596rem; top: 135.5rem; line-height: 33rem; color: #b2b2b2; white-space: nowrap; }
+    #date { font-size: 26.5rem; }
+    #week { margin-left: 5rem; font-size: 22.6rem; }
+    #time { position: absolute; left: 550.5rem; width: 263rem; top: 152.5rem; font-size: 42rem; line-height: 95rem; color: #323232; text-align: center; }
+    #ampm { position: absolute; left: 763.5rem; width: 65rem; top: 194.5rem; font-size: 25rem; line-height: 35rem; color: #323232; text-align: center; }
+    /* A 24 hour clock has no a.m. or p.m., and the layout's AmPm frame 1 centers the time and moves
+       the date down and the Manual button up. */
+    #page.hours24 #ampm { display: none; }
+    #page.hours24 #time { left: 575.5rem; }
+    #page.hours24 #dateline { top: 141.5rem; }
+    #page.hours24 #week { position: relative; top: 1rem; font-size: 21.5rem; }
+    #page.hours24 #manual { top: 237rem; }
+</style>
+</head>
+<body>
+<div id="page">
+    <div id="trans">
+        <div id="bm">
+            <div id="bookmarks-title"><!-- StartPage_FavoriteBookmark --></div>
+            <div class="line" style="top: 66rem"></div>
+            <div class="line" style="top: 126rem"></div>
+            <div class="line" style="top: 186rem"></div>
+            <div class="line" style="top: 246rem"></div>
+            <div class="line" style="top: 306rem"></div>
+            <div class="line" style="top: 366rem"></div>
+            <!-- favorites -->
+        </div>
+        <div id="divider"></div>
+        <a id="arrow" href="#fold"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="10" fill="#000"/><path d="M3.5 10 L9 4.5 V7.5 H16.5 V12.5 H9 V15.5 Z" fill="#fff"/></svg></a>
+        <div id="arrowhit"></div>
+    </div>
+    <a id="manual" href="#manual"><svg viewBox="0 0 22 26"><rect width="22" height="26" rx="2.5" fill="#000"/><rect x="0" y="3" width="22" height="1.2" fill="#fff"/><text x="11" y="21" text-anchor="middle" font-family="sans-serif" font-weight="bold" font-size="15" fill="#fff">?</text></svg><!-- StartPage_ManualBtn --></a>
+    <div id="dateline"><span id="date"></span><span id="week"></span></div>
+    <div id="time"></div>
+    <div id="ampm"></div>
+</div>
+<!-- clock -->
+<script>
+    // The console's clock as the console browser shows it: 08/25/2012 (Sat), 11:12 a.m. The shell
+    // puts consoleClock in ahead of this: the console's offset from UTC in minutes, the pack's date
+    // and time formats and weekdays, and whether the clock is 12 hour. The offset is applied to UTC
+    // here so the page doesn't depend on the engine's own time zone, and a page with no
+    // consoleClock shows the browser's local time in US English.
+    // A pack's format filled in, as StartClock.h's clockText does: %0M is the month in a date and
+    // the minute in a time, and a 0 pads to two digits, or four for the year.
+    function clockText(format, values) {
+        return format.replace(/%(0?)([YMdHS])/g, function (all, zeros, field) {
+            var value = String(values[field]);
+            var width = zeros ? (field === "Y" ? 4 : 2) : 1;
+            while (value.length < width)
+                value = "0" + value;
+            return value;
+        });
+    }
+    // The date and time in the browser's digit fonts when the shell sent their glyph strips: each
+    // glyph a box of its cell in the strip, with the layout's advance after it. Any character the
+    // strip hasn't got leaves the plain text.
+    function digits(element, text, key) {
+        var strip = typeof consoleDigits === "object" && consoleDigits ? consoleDigits[key] : null;
+        element.textContent = text;
+        if (!strip)
+            return;
+        var boxes = [];
+        for (var index = 0; index < text.length; index++) {
+            var glyph = strip.g[text.charAt(index)];
+            if (!glyph)
+                return;
+            var box = document.createElement("i");
+            box.style.cssText = "display:inline-block;vertical-align:top;overflow:hidden;width:" + glyph[1] + "rem;height:" + strip.h
+                + "rem;margin:" + strip.top + "rem " + glyph[2] + "rem 0 0;background:url(" + strip.url + ") -" + glyph[0] + "rem 0/" + strip.w
+                + "rem " + strip.h + "rem no-repeat";
+            boxes.push(box);
+        }
+        element.textContent = "";
+        element.setAttribute("aria-label", text);
+        for (var each = 0; each < boxes.length; each++)
+            element.appendChild(boxes[each]);
+    }
+    function show() {
+        try {
+            var now = new Date();
+            var zoned = typeof consoleClock === "object" && typeof consoleClock.offset === "number";
+            var shifted = zoned ? new Date(now.getTime() + consoleClock.offset * 60000) : now;
+            var year = zoned ? shifted.getUTCFullYear() : shifted.getFullYear();
+            var month = (zoned ? shifted.getUTCMonth() : shifted.getMonth()) + 1;
+            var day = zoned ? shifted.getUTCDate() : shifted.getDate();
+            var weekday = zoned ? shifted.getUTCDay() : shifted.getDay();
+            var hours = zoned ? shifted.getUTCHours() : shifted.getHours();
+            var minutes = zoned ? shifted.getUTCMinutes() : shifted.getMinutes();
+            var clock = typeof consoleClock === "object" && consoleClock.date ? consoleClock
+                : { date: "%0M/%0d/%Y", time: "%0H:%0M", weeks: ["(Sun)", "(Mon)", "(Tue)", "(Wed)", "(Thu)", "(Fri)", "(Sat)"], twelveHour: true };
+            document.getElementById("page").classList.toggle("hours24", !clock.twelveHour);
+            digits(document.getElementById("date"), clockText(clock.date, { Y: year, M: month, d: day }), "date");
+            document.getElementById("week").textContent = clock.weeks[weekday];
+            var shown = clock.twelveHour ? hours % 12 || 12 : hours;
+            digits(document.getElementById("time"), clockText(clock.time, { H: shown, M: minutes }), "time");
+            document.getElementById("ampm").textContent = clock.twelveHour ? (hours < 12 ? "a.m." : "p.m.") : "";
+            setTimeout(show, (60 - now.getSeconds()) * 1000);
+        } catch (error) {
+            console.log("start page: clock failed: " + error);
+            setTimeout(show, 10000);
+        }
+    }
+    show();
+    // Coming back to the entry a favorite's tap left, the fragment goes so the same favorite opens again.
+    if (location.hash) {
+        history.replaceState(null, "", location.href.split("#")[0]);
+        console.log("start page: back on the start page");
+    }
+    // The arrow folds the favorites away and brings them back. A touch lands on the tall strip over
+    // it, and the arrow itself is a link so the D-pad's spatial navigation lands on it and A clicks it.
+    function fold() {
+        document.getElementById("page").classList.toggle("folded");
+        return false;
+    }
+    document.getElementById("arrowhit").onclick = fold;
+    document.getElementById("arrow").onclick = fold;
+    // The Manual button puts #manual on this entry, and the shell opens the manual over it. It's a
+    // link so the D-pad's spatial navigation lands on it and A clicks it.
+    document.getElementById("manual").onclick = function () {
+        location.replace("#manual");
+        return false;
+    };
+    // A finger on a favorite or on the arrow tells the shell, which plays the stock sounds for it:
+    // down on landing, then one of off (slid away) or up with whether it lifted on the same thing.
+    var held = null;
+    function target(event) {
+        var node = event.target;
+        while (node && node.nodeType === 1) {
+            if (node.className === "favorite") return "favorite";
+            if (node.id === "arrowhit") return "arrow";
+            node = node.parentNode;
+        }
+        return null;
+    }
+    function tell(text) { console.log("start page sound: " + text); }
+    document.addEventListener("mousedown", function (event) {
+        held = target(event);
+        if (held) tell("down " + held);
+    }, true);
+    document.addEventListener("mousemove", function (event) {
+        if (held && target(event) !== held) {
+            held = null;
+            tell("off");
+        }
+    }, true);
+    document.addEventListener("mouseup", function (event) {
+        if (held) tell(target(event) === held ? "up on" : "up off");
+        held = null;
+    }, true);
+</script>
+</body>
+</html>

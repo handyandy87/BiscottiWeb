@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Double tap</title>
+<style>
+body { font-family: sans-serif; margin: 16px; background: #fff; color: #222; font-size: 16px; }
+.columns { display: flex; gap: 24px; }
+.columns p { flex: 1; margin: 0; }
+.narrow { width: 300px; border: 2px solid #ccc; padding: 6px; }
+a { font-size: 20px; }
+</style>
+</head>
+<body>
+<p>Double tap a paragraph to zoom to it, and double tap again to go back. Double tapping the link should follow it, not zoom.</p>
+<div class="columns">
+<p>The left column. Biscotti Web stands in for the console's own browser, on the same engine family, drawing the same toolbar and bars. This paragraph is a third of the page wide, so a double tap should zoom until it fills the GamePad less a small margin.</p>
+<p>The middle column. A second block next to the first, so a double tap here should land on this one and put it across the view, not the one next to it.</p>
+<p>The right column, against the edge. Zoomed in, the page shouldn't show a gap past its right side.</p>
+</div>
+<p class="narrow">A narrow box, 300 px wide, for the most zoom.</p>
+<p><a href="#tapped">A link to double tap</a></p>
+<p>A full-width paragraph at the bottom. At the fit it already fills the view, so a double tap here does nothing until you've zoomed in some other way, and then it goes back to the fit.</p>
+</body>
+</html>

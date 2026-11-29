@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Full screen</title>
+<link rel="stylesheet" href="media.css">
+<style>
+#box { width: 320px; height: 120px; background: #246; color: #fff; padding: 8px; }
+#box:fullscreen { background: #624; }
+#log { font-family: monospace; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<p><a href="index.html">Media test pages</a></p>
+<h1>Full screen</h1>
+<p>Sintel's trailer, wider than 16:9 and without playsinline. Playing it keeps it in the page, with the
+inline controls (with BISCOTTI_WEB_VIDEO_INLINE=0 it opens the full-screen player). The fullscreen button on
+its controls opens the player, where screen size fills the TV, and so does wide.requestFullscreen()
+below, playing or paused. A paused video opens it showing its picture, and Play works there.</p>
+<video id="wide" controls src="https://media.w3.org/2010/05/sintel/trailer.mp4" width="640" height="272"></video>
+<p>The bunny trailer, 16:9 and playsinline. It plays in the page, and its full screen button opens the
+player, where screen size can't be used. Its fullscreen button and bunny.requestFullscreen() open the
+player too, paused or playing. box.requestFullscreen() on the div below fills the view and leaves the player closed.</p>
+<video id="inline" controls playsinline src="https://media.w3.org/2010/05/bunny/trailer.mp4" width="640" height="360"></video>
+<p>A file that isn't there, without playsinline. It stays in the page and shows the error dialog.</p>
+<video controls src="https://media.w3.org/2010/05/sintel/not-there.mp4" width="320" height="180"></video>
+<p>The page's own full screen. B takes it back out.</p>
+<div id="box">A box for requestFullscreen.</div>
+<p><button id="div">box.requestFullscreen()</button>
+<button id="video">bunny.requestFullscreen()</button>
+<button id="enter">bunny.webkitEnterFullscreen()</button>
+<button id="wide-full">wide.requestFullscreen()</button>
+<button id="exit">document.exitFullscreen()</button></p>
+<div id="log"></div>
+<script>
+const log = document.getElementById("log");
+function note(text) {
+    log.textContent += text + "\n";
+}
+function tryCall(name, call) {
+    try {
+        const result = call();
+        if (result && result.then)
+            result.then(() => note(name + " resolved"), error => note(name + " rejected: " + error.name));
+        else
+            note(name + " returned");
+    } catch (error) {
+        note(name + " threw " + error.name);
+    }
+}
+const box = document.getElementById("box");
+const bunny = document.getElementById("inline");
+note("fullscreenEnabled " + document.fullscreenEnabled + ", requestFullscreen " + typeof box.requestFullscreen
+    + ", webkitSupportsFullscreen " + bunny.webkitSupportsFullscreen);
+document.getElementById("div").onclick = () => tryCall("box.requestFullscreen()", () => box.requestFullscreen());
+document.getElementById("video").onclick = () => tryCall("bunny.requestFullscreen()", () => bunny.requestFullscreen());
+document.getElementById("enter").onclick = () => tryCall("bunny.webkitEnterFullscreen()", () => bunny.webkitEnterFullscreen());
+document.getElementById("wide-full").onclick = () => tryCall("wide.requestFullscreen()", () => document.getElementById("wide").requestFullscreen());
+document.getElementById("exit").onclick = () => tryCall("document.exitFullscreen()", () => document.exitFullscreen());
+for (const name of ["fullscreenchange", "fullscreenerror", "webkitfullscreenchange", "webkitbeginfullscreen", "webkitendfullscreen"]) {
+    document.addEventListener(name, event => {
+        const element = document.fullscreenElement;
+        note(name + " on " + (event.target.id || event.target.nodeName) + ", fullscreenElement " + (element ? element.id || element.nodeName : "none"));
+    }, true);
+}
+</script>
+</body>
+</html>

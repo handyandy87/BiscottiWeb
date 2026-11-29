@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>A Web Audio visualizer</title>
+<link rel="stylesheet" href="media.css">
+<script src="media.js"></script>
+<style>
+canvas { display: block; width: 640px; height: 240px; background: #111; margin: 8px 0; }
+.graph button { font-size: 20px; padding: 8px 14px; margin: 0 6px 6px 0; }
+.graph pre { font-size: 15px; margin: 4px 0; }
+</style>
+</head>
+<body>
+<p><a href="index.html">Media test pages</a></p>
+<h1>A Web Audio visualizer</h1>
+<p>An &lt;audio&gt; element looping a short tone from next to this page, taken by a
+MediaElementAudioSourceNode into an AnalyserNode and a GainNode. "Take the audio" makes the page's
+one AudioContext from the tap. Once the graph has it, the element's own voices go quiet and what
+comes out is the graph's, so the gain changes what's heard. A media file from another site comes
+out silent in a graph.</p>
+<div class="graph">
+<div>
+<button id="take">Take the audio</button>
+<button id="gain">Gain 0.25</button>
+<button id="remote">Other site's file</button>
+</div>
+<canvas id="scope" width="640" height="240"></canvas>
+<pre id="levels">no graph yet</pre>
+</div>
+<audio id="player" src="tone.aac" loop preload="auto"></audio>
+<script>
+(function () {
+    var player = document.getElementById("player");
+    var canvas = document.getElementById("scope");
+    var levels = document.getElementById("levels");
+    var draw = canvas.getContext("2d");
+    var context = null;
+    var analyser = null;
+    var gain = null;
+    var heard = 0;
+    var silent = 0;
+    var order = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1 ? "little-endian" : "big-endian";
+
+    document.getElementById("take").onclick = function () {
+        if (context)
+            return;
+        context = new AudioContext();
+        var source = context.createMediaElementSource(player);
+        analyser = context.createAnalyser();
+        analyser.fftSize = 1024;
+        gain = context.createGain();
+        source.connect(analyser);
+        analyser.connect(gain);
+        gain.connect(context.destination);
+        var started = player.play();
+        if (started && started.catch)
+            started.catch(function (error) { levels.textContent = "play() refused: " + error.name; });
+        requestAnimationFrame(frame);
+    };
+    document.getElementById("gain").onclick = function () {
+        if (!gain)
+            return;
+        gain.gain.value = gain.gain.value == 1 ? 0.25 : 1;
+    };
+    document.getElementById("remote").onclick = function () {
+        player.src = "https://filesamples.com/samples/audio/m4a/sample1.m4a";
+        player.play();
+    };
+
+    // The waveform on top, the spectrum below, and how often a frame had any sound in it.
+    function frame() {
+        var samples = new Float32Array(analyser.fftSize);
+        analyser.getFloatTimeDomainData(samples);
+        var bins = new Uint8Array(analyser.frequencyBinCount);
+        analyser.getByteFrequencyData(bins);
+
+        var width = canvas.width;
+        var half = canvas.height / 2;
+        draw.fillStyle = "#111";
+        draw.fillRect(0, 0, width, canvas.height);
+        draw.strokeStyle = "#6f6";
+        draw.beginPath();
+        var peak = 0;
+        for (var i = 0; i < samples.length; ++i) {
+            var x = i * width / samples.length;
+            var y = half / 2 - samples[i] * half / 2;
+            if (i)
+                draw.lineTo(x, y);
+            else
+                draw.moveTo(x, y);
+            peak = Math.max(peak, Math.abs(samples[i]));
+        }
+        draw.stroke();
+        draw.fillStyle = "#69f";
+        var loudest = 0;
+        for (var j = 0; j < bins.length; ++j) {
+            var height = bins[j] * half / 255;
+            draw.fillRect(j * width / bins.length, canvas.height - height, Math.max(width / bins.length, 1), height);
+            if (bins[j] > bins[loudest])
+                loudest = j;
+        }
+
+        if (peak > 0.001)
+            ++heard;
+        else
+            ++silent;
+        var hertz = loudest * context.sampleRate / analyser.fftSize;
+        levels.textContent = "context " + context.state + " at " + context.sampleRate + " Hz, gain " + gain.gain.value
+            + "\npeak " + peak.toFixed(3) + ", loudest bin " + hertz.toFixed(0) + " Hz"
+            + "\nframes with sound " + heard + ", silent " + silent
+            + "\ntyped arrays " + order;
+        requestAnimationFrame(frame);
+    }
+})();
+</script>
+</body>
+</html>

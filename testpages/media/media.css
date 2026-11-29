@@ -1,0 +1,8 @@
+body { font-family: sans-serif; margin: 16px; background: #fff; color: #222; }
+video { display: block; width: 640px; height: 360px; background: #000; }
+.panel { margin: 8px 0 24px; }
+.panel button { font-size: 20px; padding: 8px 14px; margin: 0 6px 6px 0; }
+.panel pre { font-size: 15px; margin: 4px 0; }
+.events { color: #555; }
+.spacer { height: 900px; border-left: 4px dashed #ccc; margin: 16px 0; padding-left: 8px; color: #888; }
+a { font-size: 22px; line-height: 44px; }

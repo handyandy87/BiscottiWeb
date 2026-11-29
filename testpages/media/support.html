@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>What the player says it can play</title>
+<link rel="stylesheet" href="media.css">
+</head>
+<body>
+<h1>canPlayType and isTypeSupported</h1>
+<p>Each type asked of a video element and of MediaSource. The player's log has a "media:" line for each ask.</p>
+<pre id="out">Running.</pre>
+<script>
+var types = [
+  'video/mp4; codecs="avc1.64002A, mp4a.40.2"',
+  'video/mp4; codecs="AVC1.4D401F"',
+  'video/mp4',
+  'audio/mp4; codecs="mp4a.40.2"',
+  'audio/aac',
+  'audio/mpeg',
+  'audio/mp4; codecs="ac-3"',
+  'audio/mp4; codecs="ec-3"',
+  'audio/mp4; codecs="opus"',
+  'audio/webm; codecs="opus"',
+  'video/webm; codecs="vp9"',
+  'video/mp4; codecs="vp09.00.10.08"',
+  'video/mp4; codecs="av01.0.05M.08"',
+  'video/mp4; codecs="hvc1.1.6.L93.B0"',
+  'video/mp4; codecs="hev1.1.6.L93.B0"',
+  'video/mp2t; codecs="avc1.64002A, ac-3"',
+  'application/vnd.apple.mpegurl'
+];
+var video = document.createElement('video');
+var lines = [];
+for (var i = 0; i < types.length; i++) {
+  var mse = window.MediaSource ? MediaSource.isTypeSupported(types[i]) : 'no MediaSource';
+  lines.push(types[i] + '\n    canPlayType "' + video.canPlayType(types[i]) + '", isTypeSupported ' + mse);
+}
+document.getElementById('out').textContent = lines.join('\n');
+</script>
+<p><a href="index.html">Media test pages</a></p>
+</body>
+</html>

@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Subtitles and captions</title>
+<link rel="stylesheet" href="media.css">
+<script src="media.js"></script>
+<style>
+video.small { width: 320px; height: 180px; }
+#cue { font-family: monospace; white-space: pre-wrap; min-height: 3em; }
+</style>
+</head>
+<body>
+<p><a href="index.html">Media test pages</a></p>
+<h1>Subtitles and captions</h1>
+<p>Sintel's trailer with an English track marked default, so its cues show from the first play, and a
+French one from a data: URL that only shows when picked. Each cue tests something: styles at 0:04,
+two lines at 0:08, wrapping at 0:12, top and left at 0:16, two at once at 0:20, right and halfway down
+at 0:26, classes at 0:30, kana at 0:34. Seek back from 0:38 and the earlier cues come back. The
+picture plays inline here; the full-screen button opens the player, where CC turns them off and on.</p>
+<video id="video" controls playsinline preload="auto" src="https://media.w3.org/2010/05/sintel/trailer.mp4">
+<track id="en" kind="subtitles" srclang="en" label="English" src="captions.vtt" default>
+<track id="fr" kind="captions" srclang="fr" label="Français" src="data:text/vtt;charset=utf-8,WEBVTT%0A%0A00:00.000 --> 00:26.000%0AUne piste data: en fran%C3%A7ais.%0A%0A00:26.000 --> 00:52.000 line:0%0A%3Ci%3EEn haut%3C/i%3E, toujours en fran%C3%A7ais.%0A">
+</video>
+<p><button id="english">English showing</button>
+<button id="french">Français showing</button>
+<button id="off">Both disabled</button>
+<button id="size">Small or big</button></p>
+<p>What the page's textTracks say, and the cue showing now as cuechange gives it:</p>
+<div id="cue"></div>
+<h2>A track with no default</h2>
+<p>The same captions with no <code>default</code> attribute, so nothing shows until CC or the page turns
+the track on. The bar shows CC here too.</p>
+<video id="plain" class="small" controls playsinline preload="metadata" src="https://media.w3.org/2010/05/sintel/trailer.mp4">
+<track kind="captions" srclang="en" label="English" src="captions.vtt">
+</video>
+<h2>No track</h2>
+<p>No track at all, so the bar has no CC.</p>
+<video id="none" class="small" controls playsinline preload="metadata" src="https://media.w3.org/2010/05/sintel/trailer.mp4"></video>
+<div class="spacer">Scroll room. Scroll with the cue up and it should stay on the picture.</div>
+<p>The end of the page.</p>
+<script>
+var video = document.getElementById("video");
+var readout = document.getElementById("cue");
+watchMedia(video);
+watchMedia(document.getElementById("plain"));
+watchMedia(document.getElementById("none"));
+function pick(index) {
+    for (var i = 0; i < video.textTracks.length; ++i)
+        video.textTracks[i].mode = i === index ? "showing" : "disabled";
+    show();
+}
+function show() {
+    var lines = [];
+    for (var i = 0; i < video.textTracks.length; ++i) {
+        var track = video.textTracks[i];
+        var active = track.activeCues && track.activeCues.length ? track.activeCues[0].text : "";
+        lines.push(track.label + " (" + track.kind + ", " + track.language + "): " + track.mode + (active ? ": " + active : ""));
+    }
+    readout.textContent = lines.join("\n");
+}
+for (var i = 0; i < video.textTracks.length; ++i)
+    video.textTracks[i].addEventListener("cuechange", show);
+video.textTracks.addEventListener("change", show);
+document.getElementById("english").onclick = function () { pick(0); };
+document.getElementById("french").onclick = function () { pick(1); };
+document.getElementById("off").onclick = function () { pick(-1); };
+document.getElementById("size").onclick = function () { video.classList.toggle("small"); };
+show();
+</script>
+</body>
+</html>

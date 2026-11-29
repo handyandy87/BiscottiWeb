@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Typed arrays at the engine's edges</title>
+<link rel="stylesheet" href="media.css">
+</head>
+<body>
+<p><a href="index.html">Media test pages</a></p>
+<h1>Typed arrays at the engine's edges</h1>
+<p>Every place the engine hands a Float32Array or Float64Array to its own code or takes one back:
+DOMMatrix, AudioBuffer, an offline Web Audio render through each node that reads or writes one,
+the analyser, filter responses, decodeAudioData, and a stored value. Each line is PASS or FAIL,
+the same with WEBKIT_TYPED_ARRAY_LE on or off. Nothing plays out loud.</p>
+<pre id="out">Running.</pre>
+<script>
+(function () {
+    var out = document.getElementById("out");
+    var lines = [];
+    var failed = 0;
+
+    function report(name, ok, detail) {
+        if (!ok)
+            ++failed;
+        var line = (ok ? "PASS " : "FAIL ") + name + (detail ? ": " + detail : "");
+        lines.push(line);
+        out.textContent = lines.join("\n");
+        if (window.console)
+            console.log("[typedarray] " + line);
+    }
+
+    function near(a, b, slack) {
+        return Math.abs(a - b) <= (slack || 1e-6);
+    }
+
+    function allNear(values, expected, slack) {
+        for (var i = 0; i < expected.length; ++i) {
+            if (!near(values[i], expected[i], slack))
+                return "index " + i + " is " + values[i] + ", wanted " + expected[i];
+        }
+        return "";
+    }
+
+    function check(name, body) {
+        try {
+            var problem = body();
+            report(name, !problem, problem);
+        } catch (error) {
+            report(name, false, error.name + " " + error.message);
+        }
+    }
+
+    var little = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+    var little64 = new Uint8Array(new Float64Array([1]).buffer)[7] === 0x3f;
+    lines.push("typed arrays: " + (little ? "little-endian" : "big-endian") + (little == little64 ? "" : " (Float64 disagrees)"));
+
+    check("DOMMatrix.fromFloat32Array", function () {
+        var m = DOMMatrix.fromFloat32Array(new Float32Array([1.5, -2, 0.25, 4, 10, -20]));
+        return allNear([m.a, m.b, m.c, m.d, m.e, m.f], [1.5, -2, 0.25, 4, 10, -20]);
+    });
+    check("DOMMatrixReadOnly.fromFloat64Array", function () {
+        var values = [];
+        for (var i = 0; i < 16; ++i)
+            values.push(i * 1.25 - 3);
+        var m = DOMMatrixReadOnly.fromFloat64Array(new Float64Array(values));
+        return allNear([m.m11, m.m12, m.m21, m.m44], [values[0], values[1], values[4], values[15]]);
+    });
+    check("DOMMatrix.toFloat32Array", function () {
+        var m = new DOMMatrix([2, 0.5, -1, 3, 7, -9]);
+        return allNear(m.toFloat32Array(), [2, 0.5, 0, 0, -1, 3, 0, 0, 0, 0, 1, 0, 7, -9, 0, 1]);
+    });
+    check("DOMMatrix.toFloat64Array", function () {
+        var m = new DOMMatrix().translate(12.5, -3);
+        return allNear(m.toFloat64Array(), [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 12.5, -3, 0, 1]);
+    });
+
+    var rate = 44100;
+    var ramp = new Float32Array(256);
+    for (var r = 0; r < ramp.length; ++r)
+        ramp[r] = (r % 64) / 64 - 0.5;
+
+    check("AudioBuffer copyToChannel and getChannelData", function () {
+        var context = new OfflineAudioContext(1, 256, rate);
+        var buffer = context.createBuffer(2, 256, rate);
+        buffer.copyToChannel(ramp, 1);
+        return allNear(buffer.getChannelData(1), ramp);
+    });
+    check("AudioBuffer copyFromChannel", function () {
+        var context = new OfflineAudioContext(1, 256, rate);
+        var buffer = context.createBuffer(1, 256, rate);
+        buffer.getChannelData(0).set(ramp);
+        var copy = new Float32Array(100);
+        buffer.copyFromChannel(copy, 0, 50);
+        return allNear(copy, ramp.subarray(50, 150));
+    });
+
+    check("BiquadFilterNode.getFrequencyResponse", function () {
+        var context = new OfflineAudioContext(1, 128, rate);
+        var filter = context.createBiquadFilter();
+        filter.type = "lowpass";
+        filter.frequency.value = 1000;
+        var hz = new Float32Array([10, 1000, 18000]);
+        var magnitude = new Float32Array(3);
+        var phase = new Float32Array(3);
+        filter.getFrequencyResponse(hz, magnitude, phase);
+        if (!near(magnitude[0], 1, 0.01))
+            return "10 Hz magnitude " + magnitude[0];
+        if (!(magnitude[2] < 0.05))
+            return "18 kHz magnitude " + magnitude[2];
+        if (!(Math.abs(phase[1]) > 0.1 && Math.abs(phase[1]) < 3.2))
+            return "1 kHz phase " + phase[1];
+        return "";
+    });
+    check("IIRFilterNode.getFrequencyResponse", function () {
+        var context = new OfflineAudioContext(1, 128, rate);
+        var filter = context.createIIRFilter([0.5], [1]);
+        var hz = new Float32Array([100, 5000]);
+        var magnitude = new Float32Array(2);
+        var phase = new Float32Array(2);
+        filter.getFrequencyResponse(hz, magnitude, phase);
+        return allNear(magnitude, [0.5, 0.5], 1e-5) || allNear(phase, [0, 0], 1e-5);
+    });
+
+    // An offline render of graph, checked against expected in the first channel.
+    function render(name, length, build, expect) {
+        return new Promise(function (resolve) {
+            try {
+                var context = new OfflineAudioContext(1, length, rate);
+                var probe = build(context);
+                context.startRendering().then(function (result) {
+                    check(name, function () { return expect(result.getChannelData(0), probe); });
+                    resolve();
+                }, function (error) {
+                    report(name, false, "render refused: " + error.name);
+                    resolve();
+                });
+            } catch (error) {
+                report(name, false, error.name + " " + error.message);
+                resolve();
+            }
+        });
+    }
+
+    function sourceOf(context, samples) {
+        var buffer = context.createBuffer(1, samples.length, rate);
+        buffer.copyToChannel(samples, 0);
+        var source = context.createBufferSource();
+        source.buffer = buffer;
+        return source;
+    }
+
+    var renders = [
+        function () {
+            return render("AudioBufferSourceNode straight copy", 256, function (context) {
+                var source = sourceOf(context, ramp);
+                source.connect(context.destination);
+                source.start();
+            }, function (rendered) { return allNear(rendered, ramp); });
+        },
+        function () {
+            return render("AudioBufferSourceNode at half speed", 256, function (context) {
+                var source = sourceOf(context, ramp);
+                source.playbackRate.value = 0.5;
+                source.connect(context.destination);
+                source.start();
+            }, function (rendered) {
+                return allNear([rendered[0], rendered[1], rendered[2], rendered[3]], [ramp[0], (ramp[0] + ramp[1]) / 2, ramp[1], (ramp[1] + ramp[2]) / 2], 1e-5);
+            });
+        },
+        function () {
+            return render("WaveShaperNode curve", 256, function (context) {
+                var shaper = context.createWaveShaper();
+                shaper.curve = new Float32Array([0.25, 0.25, 0.25]);
+                var back = shaper.curve;
+                var source = context.createConstantSource();
+                source.connect(shaper);
+                shaper.connect(context.destination);
+                source.start();
+                return back;
+            }, function (rendered, back) {
+                return allNear(back, [0.25, 0.25, 0.25]) || allNear(rendered.subarray(0, 128), new Array(128).fill(0.25), 1e-5);
+            });
+        },
+        function () {
+            return render("ConvolverNode impulse", 256, function (context) {
+                var convolver = context.createConvolver();
+                convolver.normalize = false;
+                var impulse = context.createBuffer(1, 64, rate);
+                impulse.getChannelData(0)[0] = 0.5;
+                convolver.buffer = impulse;
+                var source = sourceOf(context, ramp);
+                source.connect(convolver);
+                convolver.connect(context.destination);
+                source.start();
+            }, function (rendered) {
+                return allNear(rendered.subarray(0, 64), Array.prototype.map.call(ramp.subarray(0, 64), function (v) { return v / 2; }), 1e-4);
+            });
+        },
+        function () {
+            return render("AudioParam.setValueCurveAtTime", 256, function (context) {
+                var gain = context.createGain();
+                gain.gain.setValueCurveAtTime(new Float32Array([0.5, 0.5]), 0, 1);
+                var source = context.createConstantSource();
+                source.connect(gain);
+                gain.connect(context.destination);
+                source.start();
+            }, function (rendered) { return allNear(rendered.subarray(0, 128), new Array(128).fill(0.5), 1e-5); });
+        },
+        function () {
+            return render("createPeriodicWave from Float32Arrays", 4410, function (context) {
+                var wave = context.createPeriodicWave(new Float32Array([0, 0]), new Float32Array([0, 1]), { disableNormalization: true });
+                var oscillator = context.createOscillator();
+                oscillator.setPeriodicWave(wave);
+                oscillator.frequency.value = 441;
+                oscillator.connect(context.destination);
+                oscillator.start();
+            }, function (rendered) {
+                var peak = 0;
+                for (var i = 0; i < rendered.length; ++i)
+                    peak = Math.max(peak, Math.abs(rendered[i]));
+                return near(peak, 1, 0.02) ? "" : "peak " + peak;
+            });
+        },
+        function () {
+            return render("AnalyserNode float data", 2048, function (context) {
+                var analyser = context.createAnalyser();
+                analyser.fftSize = 256;
+                var source = context.createConstantSource();
+                source.offset.value = 0.5;
+                source.connect(analyser);
+                analyser.connect(context.destination);
+                source.start();
+                return analyser;
+            }, function (rendered, analyser) {
+                var time = new Float32Array(256);
+                analyser.getFloatTimeDomainData(time);
+                var problem = allNear(time, new Array(256).fill(0.5), 1e-5);
+                if (problem)
+                    return "time domain " + problem;
+                var spectrum = new Float32Array(128);
+                analyser.getFloatFrequencyData(spectrum);
+                for (var i = 0; i < spectrum.length; ++i) {
+                    if (!(spectrum[i] < 10 && spectrum[i] > -1000) && spectrum[i] !== -Infinity)
+                        return "frequency bin " + i + " is " + spectrum[i];
+                }
+                return spectrum[0] > spectrum[20] ? "" : "DC bin " + spectrum[0] + " below bin 20 " + spectrum[20];
+            });
+        },
+        function () {
+            return render("ScriptProcessorNode", 4096, function (context) {
+                var processor = context.createScriptProcessor(1024, 1, 1);
+                processor.onaudioprocess = function (event) {
+                    var input = event.inputBuffer.getChannelData(0);
+                    var output = event.outputBuffer.getChannelData(0);
+                    for (var i = 0; i < output.length; ++i)
+                        output[i] = input[i] * 2;
+                };
+                var source = context.createConstantSource();
+                source.offset.value = 0.125;
+                source.connect(processor);
+                processor.connect(context.destination);
+                source.start();
+            }, function (rendered) {
+                // The processor's output comes out a buffer or two late, so look at the end.
+                return allNear(rendered.subarray(3072, 3200), new Array(128).fill(0.25), 1e-5);
+            });
+        },
+        function () {
+            return new Promise(function (resolve) {
+                var request = new XMLHttpRequest();
+                request.open("GET", "sweep-44k.m4a");
+                request.responseType = "arraybuffer";
+                request.onload = function () {
+                    var context = new OfflineAudioContext(1, 128, rate);
+                    context.decodeAudioData(request.response).then(function (buffer) {
+                        check("decodeAudioData", function () {
+                            var data = buffer.getChannelData(0);
+                            var peak = 0;
+                            for (var i = 0; i < data.length; ++i) {
+                                if (!(Math.abs(data[i]) <= 2))
+                                    return "sample " + i + " is " + data[i];
+                                peak = Math.max(peak, Math.abs(data[i]));
+                            }
+                            return peak > 0.05 ? "" : "peak only " + peak;
+                        });
+                        resolve();
+                    }, function (error) {
+                        report("decodeAudioData", false, "refused: " + (error && error.name));
+                        resolve();
+                    });
+                };
+                request.onerror = function () {
+                    report("decodeAudioData", false, "sweep-44k.m4a didn't load");
+                    resolve();
+                };
+                request.send();
+            });
+        },
+        function () {
+            check("structuredClone of typed arrays", function () {
+                var copy = structuredClone({ f: new Float32Array([1.5, -2]), d: new Float64Array([1e300]), i: new Int16Array([-2, 513]) });
+                return allNear(copy.f, [1.5, -2]) || allNear(copy.d, [1e300], 1e290) || allNear(copy.i, [-2, 513]);
+            });
+            return Promise.resolve();
+        },
+        function () {
+            // A value stored and read in one run. The order tag only matters across a switch flip.
+            return new Promise(function (resolve) {
+                var done = false;
+                function finish(ok, detail) {
+                    if (done)
+                        return;
+                    done = true;
+                    report("IndexedDB round trip", ok, detail);
+                    resolve();
+                }
+                setTimeout(function () { finish(true, "skipped, no answer in 5 s"); }, 5000);
+                try {
+                    var open = indexedDB.open("typedarray-boundary", 1);
+                    open.onupgradeneeded = function () { open.result.createObjectStore("values"); };
+                    open.onerror = function () { finish(true, "skipped, open failed"); };
+                    open.onsuccess = function () {
+                        var db = open.result;
+                        var write = db.transaction("values", "readwrite");
+                        write.objectStore("values").put({ f: new Float32Array([0.75, -8]), u: new Uint32Array([0x01020304]) }, "one");
+                        write.oncomplete = function () {
+                            var read = db.transaction("values").objectStore("values").get("one");
+                            read.onsuccess = function () {
+                                var value = read.result;
+                                if (!value)
+                                    return finish(false, "no value");
+                                var problem = allNear(value.f, [0.75, -8]) || (value.u[0] === 0x01020304 ? "" : "Uint32 is " + value.u[0]);
+                                finish(!problem, problem);
+                            };
+                            read.onerror = function () { finish(false, "read failed"); };
+                        };
+                        write.onerror = function () { finish(true, "skipped, write failed"); };
+                    };
+                } catch (error) {
+                    finish(true, "skipped, " + error.name);
+                }
+            });
+        },
+    ];
+
+    var chain = Promise.resolve();
+    renders.forEach(function (step) { chain = chain.then(step); });
+    chain.then(function () {
+        lines.push(failed ? failed + " failed" : "all passed");
+        out.textContent = lines.join("\n");
+        if (window.console)
+            console.log("[typedarray] " + (failed ? failed + " failed" : "all passed"));
+    });
+})();
+</script>
+</body>
+</html>

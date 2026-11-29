@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Videos with and without a player area</title>
+<link rel="stylesheet" href="media.css">
+<style>
+.case { border-top: 2px solid #ccc; padding: 8px 0; }
+.case h2 { font-size: 22px; margin: 4px 0; }
+.case video { margin: 4px 0; }
+</style>
+<script src="media.js"></script>
+</head>
+<body>
+<p><a href="index.html">Media test pages</a></p>
+<h1>Videos with and without a player area</h1>
+<p>A video with a visible box of at least 64 by 36 on the page, inside the view, plays where it is. One that is
+display none, empty, tiny, off screen, hidden or not in the page has no area, so the full-screen player opens when it
+starts. A video element that only carries sound stays where it is. The area is measured when the video starts playing.
+BISCOTTI_WEB_VIDEO_AREA=0 turns the rule off, BISCOTTI_WEB_VIDEO_INLINE=0 opens the player on any play start.</p>
+<ol>
+<li>Press each Play in turn. The line next to it says PASS or FAIL once the app has had a moment (it reads window.wiiu.videoplayer.viewMode, 1 while the player is up).</li>
+<li>After a case that opens the player, press B to close it before the next one. Press the same Play again: the embedded video plays in the page every time, the others open the player every time. The log has a "media: element N area W x H" line for each press.</li>
+<li>Press "Hide it after Play, then show it" under the last case: the player opens at Play since the video was hidden then, and stays open after it is shown.</li>
+<li>Press "Show it after Play, then hide it": it plays in the page and keeps playing there after it is hidden.</li>
+</ol>
+<div class="case"><h2>An embedded video, 320 by 180</h2>
+<p>Expected: plays in the page.</p>
+<video id="v-embedded" src="https://media.w3.org/2010/05/bunny/trailer.mp4" preload="auto" style="width:320px;height:180px"></video>
+<button id="b-embedded">Play</button> <span id="r-embedded">not run</span></div>
+<div class="case"><h2>display none</h2>
+<p>Expected: plays in the full-screen player.</p>
+<video id="v-none" src="https://media.w3.org/2010/05/bunny/trailer.mp4" preload="auto" style="display:none"></video>
+<button id="b-none">Play</button> <span id="r-none">not run</span></div>
+<div class="case"><h2>Zero size</h2>
+<p>Expected: plays in the full-screen player.</p>
+<video id="v-zero" src="https://media.w3.org/2010/05/bunny/trailer.mp4" preload="auto" style="width:0;height:0"></video>
+<button id="b-zero">Play</button> <span id="r-zero">not run</span></div>
+<div class="case"><h2>A 20 by 10 box</h2>
+<p>Expected: plays in the full-screen player.</p>
+<video id="v-tiny" src="https://media.w3.org/2010/05/bunny/trailer.mp4" preload="auto" style="width:20px;height:10px"></video>
+<button id="b-tiny">Play</button> <span id="r-tiny">not run</span></div>
+<div class="case"><h2>Off screen, 320 by 180 at left -5000 px</h2>
+<p>Expected: plays in the full-screen player.</p>
+<video id="v-off" src="https://media.w3.org/2010/05/bunny/trailer.mp4" preload="auto" style="position:absolute;left:-5000px;top:0;width:320px;height:180px"></video>
+<button id="b-off">Play</button> <span id="r-off">not run</span></div>
+<div class="case"><h2>visibility hidden, 320 by 180</h2>
+<p>Expected: plays in the full-screen player.</p>
+<video id="v-hidden" src="https://media.w3.org/2010/05/bunny/trailer.mp4" preload="auto" style="visibility:hidden;width:320px;height:180px"></video>
+<button id="b-hidden">Play</button> <span id="r-hidden">not run</span></div>
+<div class="case"><h2>Not in the page (document.createElement)</h2>
+<p>Expected: plays in the full-screen player.</p>
+
+<button id="b-detached">Play</button> <span id="r-detached">not run</span></div>
+<div class="case"><h2>A hidden video that only has sound (an M4A in a video element)</h2>
+<p>Expected: plays in the page.</p>
+<video id="v-sound" src="sweep-44k.m4a" preload="auto" style="display:none"></video>
+<button id="b-sound">Play</button> <span id="r-sound">not run</span></div>
+<div class="case"><h2>A video that changes</h2>
+<video id="v-change" src="https://media.w3.org/2010/05/bunny/trailer.mp4" preload="auto" style="display:none"></video>
+<button id="b-hide-then-show">Hide it after Play, then show it</button>
+<button id="b-show-then-hide">Show it after Play, then hide it</button>
+<span id="r-change">not run</span></div>
+<pre id="log"></pre>
+<script>
+(function () {
+    var lines = [];
+    var log = document.getElementById("log");
+    function say(line) {
+        lines.unshift(new Date().toTimeString().slice(0, 8) + " " + line);
+        lines.length = Math.min(lines.length, 20);
+        log.textContent = lines.join("\n");
+    }
+    function mode() {
+        return window.wiiu && window.wiiu.videoplayer ? window.wiiu.videoplayer.viewMode : -1;
+    }
+    var src = "https://media.w3.org/2010/05/bunny/trailer.mp4";
+    var cases = [{ key: "embedded", open: false },{ key: "none", open: true },{ key: "zero", open: true },{ key: "tiny", open: true },{ key: "off", open: true },{ key: "hidden", open: true },{ key: "detached", open: true },{ key: "sound", open: false }];
+    function check(key, wantOpen, element) {
+        var result = document.getElementById("r-" + key);
+        if (mode() < 0) {
+            result.textContent = "no window.wiiu.videoplayer, can't tell";
+            return;
+        }
+        var before = mode();
+        var started = element.play();
+        if (started && started.catch)
+            started.catch(function (error) { say(key + ": play() refused: " + error.name); });
+        setTimeout(function () {
+            var opened = mode() === 1;
+            var text = (opened === wantOpen ? "PASS" : "FAIL") + ": " + (opened ? "the player opened" : "playing in the page")
+                + ", paused " + element.paused + ", viewMode " + before + " -> " + mode();
+            result.textContent = text;
+            say(key + ": " + text);
+        }, 1500);
+    }
+    cases.forEach(function (one) {
+        document.getElementById("b-" + one.key).onclick = function () {
+            var element = one.key === "detached" ? (window.detached = window.detached || Object.assign(document.createElement("video"), { src: src, preload: "auto" }))
+                : document.getElementById("v-" + one.key);
+            check(one.key, one.open, element);
+        };
+    });
+    var change = document.getElementById("v-change");
+    document.getElementById("b-hide-then-show").onclick = function () {
+        change.style.cssText = "display:none";
+        check("change", true, change);
+        setTimeout(function () { change.style.cssText = "width:320px;height:180px"; }, 600);
+    };
+    document.getElementById("b-show-then-hide").onclick = function () {
+        change.style.cssText = "width:320px;height:180px";
+        check("change", false, change);
+        setTimeout(function () { change.style.cssText = "display:none"; }, 600);
+    };
+})();
+</script>
+</body>
+</html>

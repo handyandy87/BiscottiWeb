@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Text fields</title>
+<style>
+body { font-family: sans-serif; margin: 16px; background: #fff; color: #222; }
+label { display: block; font-size: 20px; margin: 14px 0 4px; }
+input, textarea { font-size: 22px; padding: 6px; width: 560px; }
+textarea { height: 90px; }
+button { font-size: 20px; padding: 8px 14px; margin: 8px 6px 0 0; }
+form { margin: 14px 0; padding: 8px; border: 2px solid #ccc; }
+pre { font-size: 15px; color: #555; height: 200px; overflow: auto; border-top: 2px solid #ccc; margin-top: 16px; }
+a { font-size: 22px; line-height: 44px; }
+</style>
+</head>
+<body>
+<h1>Text fields</h1>
+
+<label for="autofocus">Autofocus (focused by the page as it loads)</label>
+<input id="autofocus" type="text" autofocus placeholder="autofocus">
+
+<label for="text">Text</label>
+<input id="text" type="text" placeholder="text" value="hello">
+
+<label for="password">Password</label>
+<input id="password" type="password" placeholder="password">
+
+<label for="search">Search</label>
+<input id="search" type="search" placeholder="search">
+
+<label for="url">URL</label>
+<input id="url" type="url" placeholder="https://">
+
+<label for="email">Email</label>
+<input id="email" type="email" placeholder="name@example.com">
+
+<label for="long">Maxlength 2048</label>
+<input id="long" type="text" maxlength="2048" placeholder="maxlength=2048">
+
+<label for="short">Maxlength 5</label>
+<input id="short" type="text" maxlength="5" value="abcdefgh">
+
+<label for="area">Textarea</label>
+<textarea id="area" placeholder="textarea">two
+lines</textarea>
+
+<label for="later">Focused by a script 2 s after load</label>
+<input id="later" type="text" placeholder="script focus">
+
+<label for="clicked">Focused inside a click handler</label>
+<input id="clicked" type="text" placeholder="click the button">
+<button id="focus-it">Focus the field above</button>
+
+<form id="form">
+<label for="query">A form: Enter submits it</label>
+<input id="query" name="q" type="search" placeholder="type, then OK">
+</form>
+
+<p><a href="../media/index.html">Back to the media test pages</a></p>
+
+<pre id="log"></pre>
+
+<script>
+const log = document.getElementById("log");
+const start = Date.now();
+function note(line) {
+    const s = ((Date.now() - start) / 1000).toFixed(1);
+    log.textContent = s + " s " + line + "\n" + log.textContent;
+}
+for (const field of document.querySelectorAll("input, textarea")) {
+    field.addEventListener("focus", () => note("focus " + field.id));
+    field.addEventListener("blur", () => note("blur " + field.id));
+    field.addEventListener("change", () => note("change " + field.id + ", " + field.value.length + " characters"));
+}
+document.getElementById("focus-it").addEventListener("click", () => {
+    note("click, focusing clicked");
+    document.getElementById("clicked").focus();
+});
+document.getElementById("form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    note("submit, q has " + document.getElementById("query").value.length + " characters");
+});
+setTimeout(() => {
+    note("timer, focusing later");
+    document.getElementById("later").focus();
+}, 2000);
+</script>
+</body>
+</html>

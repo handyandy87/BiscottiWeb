@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>WebAssembly cases and bench</title>
+<link rel="stylesheet" href="media.css">
+</head>
+<body>
+<p><a href="index.html">Media test pages</a></p>
+<h1>WebAssembly cases and bench</h1>
+<p>Hand-assembled modules: arithmetic, loops, memory loads and stores at odd offsets, a data segment,
+a table with call_indirect, traps and GC arrays from data. Then a loop and a memory bench, Wasm
+against the same JS. Every line also goes to the log with a [wasm] prefix. Wasm only exists with
+WEBKIT_WASM=1 and WEBKIT_TYPED_ARRAY_LE=1 in an engine built with JSC_WASM=1.</p>
+<p><button id="cap">Check the 64 MiB memory cap</button> grows one memory to 64 MiB, then past it.</p>
+<pre id="out">Running.</pre>
+<script src="wasm.js"></script>
+<script>
+(function () {
+    var out = document.getElementById("out");
+    var lines = [];
+    function print(line) {
+        lines.push(line);
+        out.textContent = lines.join("\n");
+        console.log(line);
+    }
+    function now() { return performance.now(); }
+    document.getElementById("cap").onclick = function () {
+        if (typeof WebAssembly !== "object") {
+            print("[wasm] cap check skipped, WebAssembly missing");
+            return;
+        }
+        runWasmCapCheck(64, print);
+    };
+    setTimeout(function () {
+        if (typeof WebAssembly !== "object") {
+            print("[wasm] WebAssembly missing");
+            return;
+        }
+        runWasmCases(print);
+        setTimeout(function () { runWasmBench(0.25, now, print); }, 0);
+    }, 0);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Links to video and audio files</title>
+<link rel="stylesheet" href="media.css">
+</head>
+<body>
+<p><a href="index.html">Media test pages</a></p>
+<h1>Links to video and audio files</h1>
+<p>A link to a video file has no player area in the page, so the page it opens is the file itself and the full-screen
+player opens on it. A sound file has no picture, so it plays in the page as it did. BISCOTTI_WEB_VIDEO_AREA=0 plays the
+video where it is, BISCOTTI_WEB_VIDEO_INLINE=0 opens the player on any play start.</p>
+<ol>
+<li>Tap the MP4 link. Expected: the page opens, the full-screen player comes up on the TV and the GamePad, and the log says "is a media document, opens the player".</li>
+<li>Press B to close the player, then Back to this page.</li>
+<li>Tap the WebM link. It plays only if the engine can decode it. Expected: the player opens, or the engine's own "can't play" message, never the video in the page.</li>
+<li>Tap the HLS link. Expected: the player opens on the stream.</li>
+<li>Tap the audio link. Expected: no player opens, the sound plays in the page with its bar, and the log says "plays in the page".</li>
+<li>Tap the MP4 link with a query on it. Expected: same as step 1.</li>
+</ol>
+<p>
+<a href="https://media.w3.org/2010/05/bunny/trailer.mp4">A video link: bunny trailer MP4</a><br>
+<a href="https://media.w3.org/2010/05/sintel/trailer.webm">A video link: Sintel trailer WebM</a><br>
+<a href="https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_4x3/bipbop_4x3_variant.m3u8">A video link: HLS stream</a><br>
+<a href="sweep-44k.m4a">An audio link: a sweep, M4A</a><br>
+<a href="https://media.w3.org/2010/05/bunny/trailer.mp4?x=1">A video link with a query</a>
+</p>
+<p>The same links inside a page that already has a player area, with the video in the page: tapping the link still
+opens the player, because the link's page is the file.</p>
+<video src="https://media.w3.org/2010/05/bunny/trailer.mp4" preload="none" style="width:320px;height:180px"></video>
+<p>PASS or FAIL for this page is in the app's log, one "media: element ... opens the player" or "plays in the page" line per file.</p>
+</body>
+</html>

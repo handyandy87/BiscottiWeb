@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Surround, resampling and volume steps</title>
+<link rel="stylesheet" href="media.css">
+<script src="media.js"></script>
+</head>
+<body>
+<p><a href="index.html">Media test pages</a></p>
+<h1>Surround, resampling and volume steps</h1>
+
+<h2>Which speaker each channel comes out of</h2>
+<p>AC-3 5.1 in an M4A. Each channel plays alone for 2 s as that many beeps: 1 front left, 2 front
+right, 3 center, 4 the LFE (low 50 Hz hums), 5 surround left, 6 surround right. With the TV set to
+surround each count should come from its own speaker. The GamePad plays all of them folded.</p>
+<audio id="channels" src="channels-51.m4a" preload="auto"></audio>
+
+<h2>A 44.1 kHz sweep</h2>
+<p>AAC stereo at 44.1 kHz, 20 Hz to 20 kHz over 10 s. The voice resamples it to 48 kHz. A clean
+resampler gives one rising tone; a poor one adds faint tones that fall or wobble near the top.</p>
+<audio id="sweep" src="sweep-44k.m4a" preload="auto" loop></audio>
+
+<h2>Volume steps</h2>
+<p>For the sweep above while it plays. Each button changes volume or muted in one step, which
+should sound smooth, with no click.</p>
+<p id="steps"></p>
+<script>
+(function () {
+    var sweep = document.getElementById("sweep");
+    var steps = document.getElementById("steps");
+    function button(label, action) {
+        var b = document.createElement("button");
+        b.textContent = label;
+        b.onclick = action;
+        steps.appendChild(b);
+    }
+    button("Volume 1", function () { sweep.volume = 1; });
+    button("Volume 0.5", function () { sweep.volume = 0.5; });
+    button("Volume 0.1", function () { sweep.volume = 0.1; });
+    button("Mute on and off", function () { sweep.muted = !sweep.muted; });
+    button("Toggle every 250 ms for 4 s", function () {
+        var left = 16;
+        var timer = setInterval(function () {
+            sweep.muted = !sweep.muted;
+            if (--left == 0) {
+                clearInterval(timer);
+                sweep.muted = false;
+            }
+        }, 250);
+    });
+})();
+</script>
+</body>
+</html>

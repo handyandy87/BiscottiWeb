@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JS tier timing</title>
+<style>
+body { font: 16px/1.35 sans-serif; margin: 16px 24px; color: #222; background: #fff; }
+h1 { font-size: 24px; margin: 0 0 4px; }
+table { border-collapse: collapse; }
+td, th { padding: 2px 16px 2px 0; border-bottom: 1px solid #ddd; text-align: left; }
+td.n { text-align: right; }
+.ok { color: #1a7f37; }
+.bad { color: #cf222e; font-weight: bold; }
+</style>
+</head>
+<body>
+<h1>JS tier timing</h1>
+<p id="status">Starting.</p>
+<table>
+<thead><tr><th>Kernel</th><th>ops/s</th><th>best ms</th><th>median ms</th><th>check</th></tr></thead>
+<tbody id="rows"></tbody>
+</table>
+<p>Every line also goes to the console as "[js-tier]", which log.txt carries next to the engine's "js tiers:" line.
+Add <code>?runs=N</code> for more timed calls per kernel (3 by default).</p>
+<script src="kernels.js"></script>
+<script src="run.js"></script>
+<script>
+(function () {
+    var match = /[?&]runs=(\d+)/.exec(location.search);
+    var runs = match ? Math.max(1, Math.min(20, parseInt(match[1], 10))) : 3;
+    var now = window.performance && performance.now ? function () { return performance.now(); } : function () { return Date.now(); };
+    var status = document.getElementById("status"), rows = document.getElementById("rows");
+    function log(line) {
+        console.log(line);
+        var result = /^\[js-tier\] result (\S+) (\d+) ops\/s best (\S+) ms median (\S+) ms check (\S+)$/.exec(line);
+        if (result) {
+            var row = document.createElement("tr");
+            row.innerHTML = "<td>" + result[1] + "</td><td class=n>" + result[2] + "</td><td class=n>" + result[3]
+                + "</td><td class=n>" + result[4] + "</td><td class=" + (result[5] === "ok" ? "ok" : "bad") + ">" + result[5] + "</td>";
+            rows.appendChild(row);
+        }
+        status.textContent = line.replace("[js-tier] ", "");
+    }
+    // A short wait first, so the page is drawn and the load is done before the first kernel.
+    setTimeout(function () {
+        jsTierRun(jsTierKernels, runs, now, log, function (f) { setTimeout(f, 20); }, function () { });
+    }, 500);
+})();
+</script>
+</body>
+</html>
