@@ -353,6 +353,44 @@ static void failedJoins(const std::string& dataDir)
         CHECK(report.error == adListError(AdListResult::TooBig, { }));
         CHECK(findAdListMeta(report.meta, "easylist") && findAdListMeta(report.meta, "easylist")->etag.empty());
         CHECK(readAll(dataDir + "/adblock.txt") == working);
+        plan.meta = report.meta;
+    }
+    // Block Ads turned off once a new list is saved and before adblock.txt is put together.
+    std::string newer = "[Adblock Plus 2.0]\n! Title: EasyList\n||newer.example^\n";
+    {
+        Server server({ ok(newer, "ETag: \"v4\"\r\n") });
+        plan.fetch[0].url = server.url();
+        plan.meta[0].checked = 1000;
+        AdListUpdater* running = nullptr;
+        auto canceling = options();
+        canceling.save = [&running](const std::string& path, const std::string& data) {
+            if (path.find("easylist.txt") != std::string::npos)
+                running->cancel();
+            return save(path, data);
+        };
+        AdListUpdater updater(canceling, dataDir);
+        running = &updater;
+        auto report = runPlan(updater, plan);
+        CHECK(!report.joined);
+        CHECK(readAll(dataDir + "/adblock.txt") == working);
+        auto saved = parseAdListMeta(readAll(dataDir + "/adblock/lists.txt"));
+        CHECK(findAdListMeta(saved, "easylist") && findAdListMeta(saved, "easylist")->etag.empty());
+        CHECK(findAdListMeta(saved, "easylist") && adListStale(*findAdListMeta(saved, "easylist"), plan.now));
+        plan.meta = report.meta;
+    }
+    // The next update fetches it whole and joins it. lists.txt not saving is said, and adblock.txt
+    // still counts.
+    {
+        Server server({ ok(newer, "ETag: \"v4\"\r\n") });
+        plan.fetch[0].url = server.url();
+        auto refusingMeta = options();
+        refusingMeta.save = [](const std::string& path, const std::string& data) { return path.find("lists.txt") == std::string::npos && save(path, data); };
+        AdListUpdater updater(refusingMeta, dataDir);
+        auto report = runPlan(updater, plan);
+        CHECK(lastRequest.find("If-None-Match") == std::string::npos);
+        CHECK(report.joined);
+        CHECK(report.error == adListError(AdListResult::SaveFailed, { }));
+        CHECK(readAll(dataDir + "/adblock.txt").find("||newer.example^") != std::string::npos);
     }
 }
 
@@ -442,8 +480,7 @@ static void rules()
     CHECK(!adBlockStartCheck(true, true, false, &meta, 120));
     CHECK(!adBlockStartCheck(true, true, false, nullptr, 200));
 
-    // The group's rows, top to bottom, and when each can be used.
-    CHECK(kAdBlockRows[0] == AdBlockRow::BlockAds && kAdBlockRows[1] == AdBlockRow::UpdateList && kAdBlockRows[2] == AdBlockRow::BlockTrackers);
+    // When each of the group's rows can be used.
     CHECK(adBlockRowUsable(AdBlockRow::BlockAds, false, false, false));
     CHECK(!adBlockRowUsable(AdBlockRow::BlockAds, true, false, true));
     CHECK(!adBlockRowUsable(AdBlockRow::UpdateList, false, false, false));

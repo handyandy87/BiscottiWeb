@@ -70,13 +70,13 @@ inline std::vector<ManualHeading> manualHeadings(const std::string& html)
     return headings;
 }
 
-// Whether a page's address is the manual's, with or without a fragment after it. manualAddress is
-// the data: address the manual loads as.
-inline bool isManualAddress(const std::string& url, const std::string& manualAddress)
+// Whether a page's address is a packed page's, with or without a fragment after it. packedAddress is
+// the data: address the page loads as. More base64 after it is another page, so a prefix isn't enough.
+inline bool isPackedPage(const std::string& url, const std::string& packedAddress)
 {
-    if (manualAddress.empty() || url.size() < manualAddress.size() || url.compare(0, manualAddress.size(), manualAddress))
+    if (packedAddress.empty() || url.size() < packedAddress.size() || url.compare(0, packedAddress.size(), packedAddress))
         return false;
-    return url.size() == manualAddress.size() || url[manualAddress.size()] == '#';
+    return url.size() == packedAddress.size() || url[packedAddress.size()] == '#';
 }
 
 // How far below the top of the page a heading lands after a jump, in CSS pixels, so the top bar

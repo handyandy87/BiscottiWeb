@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 namespace BiscottiWeb {
@@ -12,5 +13,8 @@ std::string miiName();
 
 // The account slot, 1 to 12, of the user signed in, 0 when the account service can't say.
 int accountSlot();
+
+// That user's persistent id, which the console never gives another user, 0 when it can't say.
+uint32_t accountId();
 
 } // namespace BiscottiWeb

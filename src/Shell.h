@@ -185,7 +185,7 @@ struct ShellState {
     SearchBandState search;
 
     // AppliTitle's line over the toolbar's search button, ToolBar_Balloon_SearchGameTitle with the
-    // suspended software's name in it. Empty for none.
+    // last game's name or the one in env.txt. Empty for none.
     std::string balloon;
 
     // A line the TV shows over the page, empty for none.
@@ -295,8 +295,6 @@ public:
     void setMiiMotion(bool motion) { m_miiMotion = motion; }
     void openMiiBook(double now, bool longWay) { m_miiMove.open(now, longWay); }
     void closeMiiBook(double now) { m_miiMove.close(now); }
-    // Whether the Mii's move to the book or back is still going at now.
-    bool miiMoveGoing(double now) const { return m_miiMotion && m_miiMove.moving(now); }
     // The 3D Mii's picture in place of the 2D Mii on the toolbar and in the book, from the next
     // draw on. A texture of -1 goes back to the 2D Mii. shown hears each time the picture comes
     // onto the GamePad or goes off it.
@@ -468,7 +466,6 @@ private:
     // Where the last draw put the dialog's buttons, the list's rows and the strip's tabs and
     // buttons, for hit().
     std::vector<Box> m_dialogButtonBoxes;
-    Box m_dialogBox;
     Box m_dialogFieldBox;
     std::vector<Box> m_formFieldBoxes;
     Box m_formRowsBox;

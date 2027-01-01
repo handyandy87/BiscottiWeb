@@ -9,7 +9,7 @@
 
 namespace App {
 
-WEBAPP_VERSION("v0.1.0");
+WEBAPP_VERSION("v0.2.2");
 WEBAPP_DESCRIPTION("A web browser for the Wii U on the Biscotti engine");
 
 } // namespace App

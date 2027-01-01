@@ -59,12 +59,12 @@ int main(int argc, char** argv)
     }
 
     std::string manual = "data:text/html;charset=utf-8;base64,QUJD";
-    CHECK(isManualAddress(manual, manual));
-    CHECK(isManualAddress(manual + "#keys", manual));
-    CHECK(!isManualAddress(manual + "RA==", manual));
-    CHECK(!isManualAddress("data:text/html;charset=utf-8;base64,QUJ", manual));
-    CHECK(!isManualAddress("https://example.com/", manual));
-    CHECK(!isManualAddress(manual, ""));
+    CHECK(isPackedPage(manual, manual));
+    CHECK(isPackedPage(manual + "#keys", manual));
+    CHECK(!isPackedPage(manual + "RA==", manual));
+    CHECK(!isPackedPage("data:text/html;charset=utf-8;base64,QUJ", manual));
+    CHECK(!isPackedPage("https://example.com/", manual));
+    CHECK(!isPackedPage(manual, ""));
 
     std::string jump = manualJumpScript("keys");
     CHECK(jump.find("getElementById('keys')") != std::string::npos);

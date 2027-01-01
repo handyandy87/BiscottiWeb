@@ -6,14 +6,11 @@
 #include "OwnText.h"
 #include "Messages.h"
 
-#include "CardFile.h"
-
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
 #include <memory>
-#include <sys/stat.h>
 #include <utility>
 #include <wiiucompat.h>
 
@@ -138,8 +135,9 @@ void replaceAll(std::string& text, const std::string& from, const std::string& t
 
 } // namespace
 
-SettingsStore::SettingsStore(std::string folder)
+SettingsStore::SettingsStore(std::string folder, UserFileAside::Log log)
     : m_folder(std::move(folder))
+    , m_file("settings", log)
 {
 }
 
@@ -151,10 +149,8 @@ std::string SettingsStore::path() const
 bool SettingsStore::load()
 {
     reset();
-    // A save that got cut off left settings.txt.new.
-    wiiu_recover_file(path().c_str());
     std::string text;
-    if (!Present::readFile(path(), text, SIZE_MAX))
+    if (!m_file.read(path(), text, SIZE_MAX))
         return false;
     // A hand edit may have left a byte order mark and CRLF line ends, which read the same.
     size_t at = text.compare(0, 3, "\xEF\xBB\xBF") ? 0 : 3;
@@ -222,8 +218,9 @@ bool SettingsStore::save(std::shared_ptr<const std::atomic<bool>> sealed) const
     if (!m_oldPassword.empty() && !m_moved->load())
         old = "proxy.password\t" + escape(m_oldPassword) + "\n";
     // Saved through settings.txt.new, so a save that gets cut off leaves the old file whole.
-    onWriter([folder = m_folder, path = path(), head = std::move(head), proxy = std::move(proxy), contents = std::move(contents),
-                 old = std::move(old), sealed = std::move(sealed), moved = m_moved, failed = m_saveFailed, card = m_card] {
+    onWriter([path = path(), head = std::move(head), proxy = std::move(proxy),
+                 contents = std::move(contents), old = std::move(old), sealed = std::move(sealed),
+                 moved = m_moved, failed = m_saveFailed, card = m_card, file = m_file] {
         if (sealed) {
             if (!sealed->load()) {
                 card->held = true;
@@ -235,8 +232,7 @@ bool SettingsStore::save(std::shared_ptr<const std::atomic<bool>> sealed) const
         }
         const std::string& lines = card->held ? card->lines : proxy;
         std::string text = head + lines + contents + (moved->load() ? std::string() : old);
-        mkdir(folder.c_str(), 0777);
-        if (wiiu_save_file(path.c_str(), text.data(), text.size()) && wiiu_save_file(path.c_str(), text.data(), text.size()))
+        if (!file.write(path, text))
             failed->store(true);
         else
             card->lines = lines;

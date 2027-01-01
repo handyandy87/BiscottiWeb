@@ -132,14 +132,20 @@ inline bool signInPath(const std::string& path)
     return false;
 }
 
-// Query names that carry a credential on any page.
+// Query names that carry a credential on any page. _ and - don't count, so access_token,
+// access-token and accessToken are one name.
 inline bool secretName(const std::string& name)
 {
-    static const char* const names[] = { "token", "access_token", "id_token", "refresh_token", "code", "password", "passwd", "pwd", "pass",
-        "secret", "sid", "session", "sessionid", "key", "apikey", "api_key", "auth", "authorization", "signature", "sig", "otp", "ticket", "jwt" };
-    std::string lowered = lower(name);
+    static const char* const names[] = { "token", "accesstoken", "idtoken", "refreshtoken", "authtoken", "sessiontoken", "csrftoken", "xsrftoken", "code", "password",
+        "passwd", "pwd", "pass", "secret", "clientsecret", "sid", "session", "sessionid", "key", "apikey", "auth", "authorization", "signature",
+        "sig", "otp", "ticket", "jwt" };
+    std::string plain;
+    for (char c : lower(name)) {
+        if (c != '_' && c != '-')
+            plain += c;
+    }
     for (const char* each : names) {
-        if (lowered == each)
+        if (plain == each)
             return true;
     }
     return false;

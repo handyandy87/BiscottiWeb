@@ -27,6 +27,10 @@ int main()
     std::string wide(kSuggestQueryMax - 1, 'a');
     wide += "\xc3\xa9\xc3\xa9";
     CHECK(suggestQuery(wide).size() == kSuggestQueryMax - 1);
+    // One that ends right at the limit stays.
+    std::string fits(kSuggestQueryMax - 2, 'a');
+    fits += "\xc3\xa9";
+    CHECK(suggestQuery(fits + "x") == fits);
     CHECK(suggestURL(false, "hello world") == "https://suggestqueries.google.com/complete/search?client=firefox&q=hello%20world");
     CHECK(suggestURL(true, "hi").find("https://search.yahoo.com/") == 0);
     CHECK(suggestURL(false, "  ").empty());
@@ -55,6 +59,10 @@ int main()
     many += "]]";
     CHECK(parseSuggestions(false, many, "q").size() == kSuggestMax);
     CHECK(parseSuggestions(false, R"(["q",[")" + std::string(500, 'z') + R"("]])", "q")[0].size() == kSuggestLength);
+    CHECK(parseSuggestions(false, "[\"q\",[\"" + std::string(kSuggestLength - 1, 'z') + "\xc3\xa9\"]]", "q")[0] == std::string(kSuggestLength - 1, 'z'));
+    CHECK(parseSuggestions(false, R"(["q",["a\ud800b","c\udc00","\ud83d\ude00"]])", "q") == (std::vector<std::string> { "a\xef\xbf\xbd" "b", "c\xef\xbf\xbd", "\xf0\x9f\x98\x80" }));
+    std::string whole = std::string(kSuggestLength - 2, 'z') + "\xc3\xa9";
+    CHECK(parseSuggestions(false, "[\"q\",[\"" + whole + "x\"]]", "q")[0] == whole);
 
     // Paging.
     SuggestPager pager;

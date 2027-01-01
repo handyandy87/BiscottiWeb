@@ -105,6 +105,42 @@ static void loginFill()
     CHECK(fillsSavedLogin(false, ""));
 }
 
+static void loginPick()
+{
+    // The user's own tap on the field.
+    LoginPick tapped;
+    CHECK(tapped.reported(true));
+    CHECK(!tapped.waiting());
+    CHECK(!tapped.picked(true));
+
+    // The page focused it: nothing until the user picks a field of that form, and then once.
+    LoginPick byPage;
+    CHECK(!byPage.reported(false));
+    CHECK(!byPage.picked(false));
+    CHECK(byPage.waiting());
+    CHECK(byPage.picked(true));
+    CHECK(!byPage.waiting());
+    CHECK(!byPage.picked(true));
+
+    // A new document's form, picked by the user, after one that never was.
+    CHECK(!byPage.reported(false));
+    CHECK(byPage.reported(true));
+    CHECK(!byPage.picked(true));
+}
+
+static void dialogRun()
+{
+    DialogRun run;
+    for (int i = 0; i < kDialogsPerScript; ++i)
+        CHECK(run.shows(7));
+    CHECK(!run.shows(7));
+    CHECK(run.firstRefused());
+    CHECK(!run.shows(7));
+    CHECK(!run.firstRefused());
+    // The loop got a turn, so the script returned.
+    CHECK(run.shows(8));
+}
+
 static void padTouch()
 {
     using Kind = PadTouchFold::Kind;
@@ -250,6 +286,8 @@ int main()
     touchOwner();
     zoomReset();
     loginFill();
+    loginPick();
+    dialogRun();
     padTouch();
     frameWithoutPad();
     if (failures)

@@ -46,6 +46,7 @@
 #include "PadNav.h"
 #include "History.h"
 #include "Settings.h"
+#include "UserFileAside.h"
 #include "LoginStore.h"
 
 #include "FullscreenPlayer.h"
@@ -95,6 +96,7 @@
 #include "DialogForm.h"
 #include "DialogKinds.h"
 #include "SearchSuggest.h"
+#include "LastGameFile.h"
 #include "SuspendedBalloon.h"
 #include "MediaCues.h"
 #include "UiSoundTriggers.h"
@@ -130,6 +132,7 @@
 #include <coreinit/energysaver.h>
 #include <coreinit/systeminfo.h>
 #include <coreinit/time.h>
+#include <coreinit/title.h>
 #include <proc_ui/procui.h>
 #include <malloc.h>
 #include <sysapp/launch.h>
@@ -166,6 +169,8 @@ const char* const kDataDir = "/vol/external01/wiiu/biscottiweb";
 
 namespace {
 
+const std::string kPlayerPath = std::string(kDataDir) + "/player.txt";
+
 // Set when userData() wanted the user's own folder but the account slot couldn't be read.
 bool accountUnknown;
 // The account slot userData() read, 0 when it didn't read one.
@@ -185,7 +190,7 @@ const std::string& userData()
         userSlot = slot;
         logLine("users: account slot %d", slot);
         accountUnknown = userFolder(kDataDir, slot) == kDataDir;
-        return prepareUserFolder(kDataDir, slot, [](const std::string& line) { logLine("%s", line.c_str()); }, wiiu_files_fsync_here);
+        return prepareUserFolder(kDataDir, slot, accountId(), [](const std::string& line) { logLine("%s", line.c_str()); }, wiiu_files_fsync_here);
     }();
     return folder;
 }
@@ -417,6 +422,8 @@ const char* bookItemName(BookItem item)
 // or A brings up the keyboard. Later than that the page focused it itself, and A on it brings the
 // keyboard up.
 constexpr double kFocusFollowsInput = 800;
+// The most bytes of a page's title the bars, tabs, bookmarks and history take.
+constexpr size_t kPageTitleBytes = 512;
 // A site icon fetch gives up past this many bytes of body, after decompression, or this many seconds.
 constexpr size_t kSiteIconMaxBytes = 256 * 1024;
 constexpr long kSiteIconSeconds = 10;
@@ -601,6 +608,22 @@ constexpr size_t kSearchLength = 100;
 // The address field takes up to this many.
 constexpr size_t kAddressLength = 1016;
 
+// An address cut to count characters. One that's cut loses its user name and password first, so a
+// long one can't push the host out of sight.
+std::string cutAddress(const std::string& address, size_t count)
+{
+    std::string cut = firstCharacters(address, count);
+    size_t host = address.find("://");
+    if (cut.size() == address.size() || host == std::string::npos)
+        return cut;
+    host += 3;
+    size_t end = address.find_first_of("/?#", host);
+    size_t at = address.substr(host, end == std::string::npos ? end : end - host).rfind('@');
+    if (at == std::string::npos)
+        return cut;
+    return firstCharacters(address.substr(0, host) + address.substr(host + at + 1), count);
+}
+
 // Unset searches Google, as Biscotti Web always has.
 std::string searchURL(const std::string& terms, SearchEngine engine)
 {
@@ -638,6 +661,8 @@ std::string addressToURL(const std::string& typed, SearchEngine engine)
     std::string text = firstCharacters(trim(typed), kAddressLength);
     if (text.empty())
         return { };
+    if (text == kManualURL || text == kAboutBookmarkURL || text == kImageShareBookmarkURL)
+        return text;
     if (addressSearches(text))
         return searchURL(text, engine);
     return startsWithAnyCase(text, "https://") || startsWithAnyCase(text, "http://") ? text : "http://" + text;
@@ -1061,6 +1086,10 @@ private:
         std::string waitingURL;
         // What its window.wiiu.videoplayer answers, and what the page asked of the player.
         PageVideoMode videoMode;
+        // Whether the saved login waits for the user to pick the form's field.
+        LoginPick loginPick;
+        // The dialogs its script has put up since the loop last had a turn.
+        DialogRun dialogRun;
     };
 
     // An address for a tab to load once the loop gets to it.
@@ -1189,6 +1218,7 @@ private:
     void closePlayer(const char* why, bool backToPage);
     void placePlayer();
     void openPlayerMenu(Page&, const Biscotti::MediaElement&, int row, Biscotti::MediaInput, bool fromSettingsList = false);
+    void loadPlayerSites();
     void applySitePicks(Page&, const std::vector<Biscotti::MediaElement>&);
     void keepCaptionsPick(const std::string& host, const Biscotti::MediaElement&, int track);
     bool leavePageFullscreen(Page&, const Biscotti::MediaElement&, const char* why);
@@ -1277,7 +1307,6 @@ private:
     double navFrames();
     // Back from the proxy and logins pages: asks first when what's showing isn't what's kept.
     void settingsBack();
-    void leaveSettingsPage();
     ProxyFields keptProxyFields() const;
     // The history list: opened from the book, rebuilt from the kept pages, and what a touch or button does on it.
     void openHistory();
@@ -1297,6 +1326,13 @@ private:
     void confirmLogins();
     void loginSubmitted(Page&, const std::string& origin, const std::string& user, const std::string& password);
     void loginFormFocused(Page&, const std::string& origin);
+    void fillSavedLogin(Page&, const std::string& origin);
+    // The user picked the text field that has focus on the tab showing.
+    void loginFieldPicked(Page&);
+    // Whether a focus that lands now is the user's own, from a tap or A.
+    bool userFocuses() const;
+    // Whether a page's alert, confirm or prompt shows.
+    bool pageDialogShows(Page&);
     const char* loginRefusal(const Page&, const std::string& origin) const;
     void pickUserAgent();
     void parentalGate(bool restricted, bool pinAllowed, std::function<void()> then);
@@ -1333,14 +1369,15 @@ private:
     int m_height;
     std::unique_ptr<ScreenLayer> m_layer;
     std::unique_ptr<Shell> m_shell;
-    // The inline controls over the page's videos, while the elements play.
-    VideoControls m_videoControls;
+    // The inline controls over the page's videos, while the elements play. run() makes this and
+    // m_player once the layouts are read, since a Scene sizes itself from its layout.
+    std::unique_ptr<VideoControls> m_videoControls;
     bool m_videoControlsOn { false };
     // Where the page was on the GamePad and the TV when the controls last drew over it.
     Present::Rect m_videoControlsAt[2];
     // The full-screen player, on a page by id, with the zoom the screens last got, and whether the
     // next one opens with the video on the TV alone.
-    FullscreenPlayer m_player;
+    std::unique_ptr<FullscreenPlayer> m_player;
     bool m_playerOn { false };
     // The player opened or closed after the page's controls were laid out, so they lay out again.
     bool m_videoControlsStale { false };
@@ -1487,6 +1524,8 @@ private:
     // button or contents spot a touch began on, and how far a drag on the contents has gone.
     std::unique_ptr<ManualScreen> m_manual;
     std::string m_manualAddress;
+    // The packed pages opened so far, each data: URL with the biscottiweb: address it shows as.
+    std::map<std::string, std::string> m_packedPages;
     ManualButton m_manualTouch { ManualButton::None };
     int m_tocTouch { ManualScreen::kTocNone };
     bool m_tocDragging { false };
@@ -1653,6 +1692,7 @@ private:
     // Each site's last caption and quality picks from the player's lists, player.txt, and the
     // picks each element has had, PlayerMenu::kSitePick bits.
     PlayerMenu::Sites m_playerSites;
+    UserFileAside m_playerFile { "media", logLine };
     bool m_playerSitesRead { false };
     std::map<uint64_t, PlayerMenu::SitePickState> m_sitePicksDone;
     static constexpr size_t kSitePicksDoneMax = 256;
@@ -1675,6 +1715,8 @@ private:
     void startPageSound(StartPageSound event);
     // The address a biscottiweb: bookmark stands for, the one it's given for any other.
     std::string builtinAddress(const std::string& url);
+    // The address the bar and page info show.
+    std::string shownAddress(const std::string& address) const;
     // The tabs left open: read at the start, written out a few seconds after a change and at the end.
     void restoreTabs(bool unclean);
     bool m_runMarked { false };
@@ -1724,6 +1766,8 @@ private:
         A,
     };
     UserInput m_userInput { UserInput::None };
+    // Turns the loop has taken.
+    unsigned m_turns { 0 };
     // The page a tap landed on while one of its fields had focus, till the next turn of the loop.
     Page* m_tapOnField { nullptr };
 
@@ -1732,7 +1776,7 @@ private:
     // The bookmark book and each bookmark's icon by address, all read at the start. With
     // BISCOTTI_WEB_BOOKMARKS=0 the toolbar's button does nothing.
     bool m_bookScreen { true };
-    Bookmarks m_bookmarks { userData() };
+    Bookmarks m_bookmarks { userData(), logLine };
     std::map<std::string, std::shared_ptr<const TabIcon>> m_bookIcons;
     // Fetches site icons for bookmarks with none kept, null with BISCOTTI_WEB_SITE_ICONS=0, how
     // many it's still on, and how many came back.
@@ -1769,10 +1813,10 @@ private:
     // The saved logins and the proxy's password, from logins.bin. The proxy's password is kept with
     // BISCOTTI_WEB_SAVED_LOGINS=0 too.
     std::unique_ptr<LoginStore> m_logins;
-    SettingsStore m_settings { userData() };
+    SettingsStore m_settings { userData(), logLine };
     // The pages visited, with BISCOTTI_WEB_HISTORY_SCREEN on. Off, nothing is read, kept or shown.
     bool m_historyScreen { true };
-    History m_historyList { userData() };
+    History m_historyList { userData(), logLine };
     // Where a drag on the history list began, the scroll then, and when a finger came down on a row, 0 for none.
     int m_historyDragY { 0 };
     float m_historyDragScroll { 0 };
@@ -2011,6 +2055,8 @@ void Session::run()
         return;
     }
     logLine("look: %u layouts read", static_cast<unsigned>(layoutFiles.size()));
+    m_videoControls = std::make_unique<VideoControls>();
+    m_player = std::make_unique<FullscreenPlayer>();
     for (int id = 0; id < browser_ui::TextureCount; ++id) {
         if (const Present::Asset* asset = look->texture(textureSlotFile(id)))
             fillTextureSlot(id, asset->bytes.data(), asset->bytes.size());
@@ -2052,13 +2098,15 @@ void Session::run()
     const char* stockInput = getenv("BISCOTTI_WEB_STOCK_INPUT");
     m_stockInput = !stockInput || strcmp(stockInput, "0");
     logLine("input: %s", m_stockInput ? "the console browser's, BISCOTTI_WEB_STOCK_INPUT=0 for the old" : "the old, BISCOTTI_WEB_STOCK_INPUT=0");
-    // The suspended software's name, from BISCOTTI_WEB_SUSPENDED_TITLE: no call that names it is known, so the
-    // balloon only comes up when env.txt gives a name.
-    if (const char* suspended = getenv("BISCOTTI_WEB_SUSPENDED_TITLE"); suspended && *suspended) {
-        m_state.balloon = balloonText(suspended);
-        m_balloonSince = m_state.balloon.empty() ? -1 : nowMs();
-        logLine("balloon: %s", m_state.balloon.empty() ? "BISCOTTI_WEB_SUSPENDED_TITLE has no name in it" : "AppliTitle up for the suspended software, 9 s or until search is tapped");
-    }
+    // A Menu launch closes the game first. The companion leaves its short name on the card.
+    const char* overrideName = getenv("BISCOTTI_WEB_SUSPENDED_TITLE");
+    auto title = balloonTitle(LastGame::kPath, OSTicksToSeconds(OSGetTime()), OSGetTitleID(),
+        getenv("BISCOTTI_WEB_LAST_GAME"), overrideName);
+    m_state.balloon = balloonText(title.name);
+    m_balloonSince = m_state.balloon.empty() ? -1 : nowMs();
+    logLine("balloon: last-game.txt %s%s, %s", title.outcome,
+        overrideName && *overrideName ? ", BISCOTTI_WEB_SUSPENDED_TITLE" : "",
+        m_state.balloon.empty() ? "hidden" : "shown");
     m_sticksOn = Present::TouchSettings::notOff(getenv("GAMEPAD_STICKS"));
     logLine("input: sticks %s", m_sticksOn ? "scroll and zoom, GAMEPAD_STICKS=0 for neither" : "off, GAMEPAD_STICKS=0");
     m_tapSlop = Present::GestureSettings::integerFrom(getenv("BISCOTTI_WEB_TAP_SLOP"), 1, 60, Present::GestureSettings::fromEnvironment().slop);
@@ -2164,23 +2212,23 @@ void Session::run()
         secondOn ? "go on map 0 as their material's combine says" : "left out");
     const char* stockSpinner = getenv("BISCOTTI_WEB_SPINNER_STOCK");
     bool spinnerStock = !stockSpinner || strcmp(stockSpinner, "0");
-    m_player.setSpinnerStock(spinnerStock);
+    m_player->setSpinnerStock(spinnerStock);
     logLine("media: the player's spinner %s, BISCOTTI_WEB_SPINNER_STOCK=0 for the layout's size with no pattern",
         spinnerStock ? "draws at the browser's size with its pattern map" : "draws at the layout's size with no pattern");
     int textures = 0;
     size_t textureBytes = m_layer->load(textureIds, *look, textures);
     if (m_elementPlayers) {
-        m_videoControls.setAudioBars(m_extras.audioControls);
+        m_videoControls->setAudioBars(m_extras.audioControls);
         logLine("media: an <audio controls> %s", m_extras.audioControls ? "shows the inline bar" : "stays hidden, BISCOTTI_WEB_AUDIO_CONTROLS=0");
-        m_videoControls.setInlineSpinner(m_extras.inlineSpinner);
+        m_videoControls->setInlineSpinner(m_extras.inlineSpinner);
         logLine("media: a <video> in the page %s", m_extras.inlineSpinner ? "shows the spinner while it waits, 4 s in, 1 s after a play, and plays Out when the wait ends" : "shows no spinner, BISCOTTI_WEB_INLINE_SPINNER=0");
-        m_videoControls.load(skin, skinFrom, look->audioOnly(), *m_layer);
-        m_videoControls.setCaptions(m_extras.captions);
-        m_player.setCaptions(m_extras.captions);
-        m_player.setShoulders(m_extras.playerShoulders);
+        m_videoControls->load(skin, skinFrom, look->audioOnly(), *m_layer);
+        m_videoControls->setCaptions(m_extras.captions);
+        m_player->setCaptions(m_extras.captions);
+        m_player->setShoulders(m_extras.playerShoulders);
         logLine("media: %s", m_extras.playerShoulders ? "ZL and ZR are previous and next in the full-screen player when it has them, BISCOTTI_WEB_PLAYER_SHOULDERS=0 for the page's"
                                                       : "ZL and ZR stay the page's in the full-screen player, BISCOTTI_WEB_PLAYER_SHOULDERS=0");
-        m_videoControls.setMenu(m_extras.playerMenu);
+        m_videoControls->setMenu(m_extras.playerMenu);
         logLine("media: %s", m_extras.playerMenu ? "a video with captions, quality variants or speeds gets the settings button, inline and in the toolbar's quality slot, BISCOTTI_WEB_PLAYER_MENU=0 for HQ"
                                                  : "no settings button, the toolbar's quality slot steps up a variant, BISCOTTI_WEB_PLAYER_MENU=0");
         logLine("media: %s", m_extras.captions ? "a video's showing subtitles and captions draw over it, CC and Y in full screen, BISCOTTI_WEB_CAPTIONS=0 for none"
@@ -2241,9 +2289,10 @@ void Session::run()
         double bookStart = nowMs();
         bool read = m_bookmarks.load();
         if (m_extras.defaultBookmarks) {
-            // A bookmarks.txt that's there but can't be read is left for the user, not written over.
+            // Only a missing bookmarks.txt gets defaults at startup.
             struct stat bookInfo;
-            bool bookThere = read || !stat((userData() + "/bookmarks.txt").c_str(), &bookInfo);
+            bool bookThere = read || m_bookmarks.hasUnreadFile()
+                || !stat((userData() + "/bookmarks.txt").c_str(), &bookInfo);
             if (int seeded = seedFirstStart(m_bookmarks, bookThere)) {
                 m_bookmarks.save();
                 logLine("bookmarks: first start, %d default bookmarks added, BISCOTTI_WEB_DEFAULT_BOOKMARKS=0 for none", seeded);
@@ -2276,7 +2325,6 @@ void Session::run()
             ++icons;
         }
         m_state.book.owner = m_miiName;
-        startSiteIcons();
         logLine("bookmarks: the book's screen, BISCOTTI_WEB_BOOKMARKS=0 for none; %d of %d slots and %d icons read in %.0f ms%s, %s",
             m_bookmarks.count(), kBookmarkSlots, icons, nowMs() - bookStart, read ? "" : " (no bookmarks.txt)",
             m_state.book.owner.empty() ? "no Mii name, the title says ???" : "the title has the Mii's name");
@@ -2312,6 +2360,9 @@ void Session::run()
         if (m_extras.parental)
             m_parental = readParentalControls();
     }
+    // Once the proxy is set, which the icons' fetches go through.
+    if (m_bookScreen)
+        startSiteIcons();
     stage(StartStage::AdBlock);
     startAdBlock();
     const char* invert = getenv("BISCOTTI_WEB_DRAG_INVERT");
@@ -2379,7 +2430,7 @@ void Session::run()
         logLine("mii: none, BISCOTTI_WEB_MII=0");
     if (m_videoControlsOn) {
         m_shell->setPlayer([this](bool tv, std::vector<Quad>& quads) {
-            m_player.emit(tv, quads, tv ? m_width : kGamePadWidth, tv ? m_height : kGamePadHeight);
+            m_player->emit(tv, quads, tv ? m_width : kGamePadWidth, tv ? m_height : kGamePadHeight);
         });
     }
     bool controlsOver = m_videoControlsOn && !m_controlsWithPage;
@@ -2534,7 +2585,7 @@ void Session::run()
                 m_selectFrame->emit(quads, { rect.x, rect.y, rect.width, rect.height }, m_width, m_height, nowMs());
             }
             if (controlsOver)
-                m_videoControls.emit(quads, m_videoControlsAt[tv], m_width, m_height);
+                m_videoControls->emit(quads, m_videoControlsAt[tv], m_width, m_height);
             if (tv && m_touchMark)
                 m_touchMark->emit(quads, nowMs());
             if (m_ripples)
@@ -2591,6 +2642,9 @@ void Session::run()
     }
     // The pages go first, while every Page their last callbacks can reach is still there. Quitting
     // keeps them from opening more.
+    // Image Preview's page is a Tab too.
+    if (m_viewer)
+        m_viewer->close();
     for (size_t index = 0; index < m_pages.size(); ++index)
         m_pages[index]->tab.reset();
     m_pages.clear();
@@ -2607,11 +2661,14 @@ void Session::run()
         m_videoSource = nullptr;
         m_elementPlayers.reset();
     }
-    // The icon fetches and the UI sounds' voices go while the network and AX are still up.
+    // The icon and ad list fetches and the UI sounds' voices go while the network and AX are still up.
     *m_iconsStop = true;
     m_suggestFetcher.reset();
     m_siteIcons.reset();
+    m_adLists.reset();
     m_sounds.reset();
+    // A list still being read answers while shutdown() runs, and finds it's off.
+    m_adBlockOn = false;
     Biscotti::shutdown();
 }
 
@@ -2635,7 +2692,8 @@ Biscotti::ViewClient Session::viewClient(Page& page)
     Page* p = &page;
     // A title can carry what the page was asked for, like a search's terms or a token, so one that's
     // an address goes in cut like the others, and any other only as its length.
-    client.titleChanged = [this, p](const std::string& title) {
+    client.titleChanged = [this, p](const std::string& pageTitle) {
+        std::string title = cutText(pageTitle, kPageTitleBytes);
         // A page that sets the title it has, as a ticking one does, changes nothing.
         if (title == p->title)
             return;
@@ -2748,6 +2806,8 @@ Biscotti::ViewClient Session::viewClient(Page& page)
             logPage(*p, "console %s:%u: %s", forLog(source).c_str(), line, printed.c_str());
     };
     client.alert = [this, p](const std::string& message) {
+        if (!pageDialogShows(*p))
+            return;
         ask(fromPage(*p, message), { stockText("Dialog_Ok") }, stockText("Dialog_JavaScriptTitle"));
     };
     client.textFieldFocused = [this, p](const Biscotti::TextField& field) {
@@ -2899,6 +2959,8 @@ Biscotti::TabClient Session::tabClient(Page& page)
         };
     }
     client.confirm = [this, p](const std::string& message) {
+        if (!pageDialogShows(*p))
+            return false;
         return ask(fromPage(*p, message), { stockText("Dialog_CancelBtn"), stockText("Dialog_Ok") }, stockText("Dialog_JavaScriptTitle")) == 1;
     };
     if (m_extras.leaveSite) {
@@ -2911,7 +2973,9 @@ Biscotti::TabClient Session::tabClient(Page& page)
         };
     }
     client.prompt = [this, p](const std::string& message, const std::string& defaultText, std::string& result) {
-        return askText(fromPage(*p, message), defaultText, result);
+        if (!pageDialogShows(*p))
+            return false;
+        return askText(fromPage(*p, message), firstCharacters(defaultText, kPageDialogBytes), result);
     };
     // Cancel stops the script. Quitting does too, so it can't hold the app open.
     client.scriptRunningLong = [this, p] {
@@ -3001,6 +3065,7 @@ void Session::loop()
     // A pass that takes longer than HEARTBEAT_ENGINE_STALL_MS gets a record in log.txt.
     m_pulse = Present::Heartbeat::watch("Engine", Present::Heartbeat::engineStallMs());
     while (!m_quitting) {
+        ++m_turns;
         m_pulse.beat();
         double start = nowMs();
         if (pageProfile.active && start - pageProfile.startedAt >= pageProfile.settings.seconds * 1000.0)
@@ -3022,7 +3087,7 @@ void Session::loop()
             Page* page = pageById(id);
             if (!page)
                 continue;
-            if (m_player.isOpen() && m_playerPage == id)
+            if (m_player->isOpen() && m_playerPage == id)
                 closePlayer("its page closed its window", false);
             closeTab(indexOf(page), false);
         }
@@ -3134,7 +3199,7 @@ void Session::loop()
         }
         // HOME takes the video's screen, so the full-screen player closes with the video paused
         // behind it.
-        if (homeReleased.exchange(false) && m_player.isOpen())
+        if (homeReleased.exchange(false) && m_player->isOpen())
             closePlayer("HOME took the foreground", true);
         if (foregroundBack.exchange(false) && m_extras.foregroundEvent && !m_pages.empty()) {
             logLine("foreground: back from the HOME Menu, WiiUForeground fires on the page");
@@ -3226,6 +3291,8 @@ void Session::readInput()
         Biscotti::TextField field;
         if (page->tab->view().focusedTextField(field)) {
             logLine("keyboard: tap with a field focused");
+            loginFieldPicked(*page);
+            page->tab->view().focusedTextField(field);
             showFieldKeyboard(field);
         }
     }
@@ -3240,7 +3307,7 @@ void Session::readInput()
     if (!inputFrame(padRead, status.hold | status.trigger | status.release, m_pad.down())) {
         // With the GamePad gone, or the HOME menu holding it, the player's bar lets go of the
         // touch and the buttons it had.
-        m_player.cancel(nowMs() / 1000);
+        m_player->cancel(nowMs() / 1000);
         m_touchOnPlayer = false;
         // X's release won't be seen either, so a roll in the middle of the show stops here.
         if (m_xDownAt >= 0) {
@@ -3296,7 +3363,7 @@ void Session::readInput()
         double frames = m_curtainAt > 0 && now - m_curtainAt < 1000 ? (now - m_curtainAt) * kFramesPerMs : 1;
         m_curtainAt = now;
         // X is the player's TV button while the player is up. The curtain is the GamePad's X alone.
-        bool xHeld = !m_player.isOpen() && (padHold & VPAD_BUTTON_X);
+        bool xHeld = !m_player->isOpen() && (padHold & VPAD_BUTTON_X);
         noteCurtainX(xHeld, now);
         using Action = CurtainButton::Action;
         switch (m_curtainButton.step(xHeld, m_state.curtain, frames, m_extras.curtainShow)) {
@@ -3331,12 +3398,12 @@ void Session::readInput()
     // A touch on the video controls whose lift the page won't see, since the screen changed under it
     // or something else took the touch, lets go of them now, which ends a drag on the timeline.
     if (m_touchOnVideoControls && touch.phase != Touch::Phase::Ended && (!m_touching || m_touchMode != mode())) {
-        m_videoControls.release(-1, -1);
+        m_videoControls->release(-1, -1);
         m_touchOnVideoControls = false;
     }
     m_userInput = (pressed & VPAD_BUTTON_A) ? UserInput::A : UserInput::None;
     // A B held across a dialog or the player closes nothing and goes nowhere.
-    if (mode() != Mode::Page || m_player.isOpen())
+    if (mode() != Mode::Page || m_player->isOpen())
         m_holdB.cancel();
     switch (mode()) {
     case Mode::Dialog: {
@@ -3351,8 +3418,8 @@ void Session::readInput()
     }
     case Mode::List:
         // The player's settings lists: the A or B that closes one does nothing to the bar under it.
-        if (m_player.isOpen())
-            m_player.cancel(nowMs() / 1000);
+        if (m_player->isOpen())
+            m_player->cancel(nowMs() / 1000);
         listInput(status, pressed, touch);
         break;
     case Mode::Book:
@@ -3371,7 +3438,7 @@ void Session::readInput()
         viewerInput(status, pressed, touch);
         break;
     case Mode::Page:
-        if (m_player.isOpen())
+        if (m_player->isOpen())
             playerInput(status, pressed, touch);
         else if (m_manual && m_manual->active() && m_manual->tocOpen())
             manualTocInput(pressed, touch);
@@ -3394,7 +3461,7 @@ void Session::readRemotes(VPADStatus& status)
 {
     m_remoteButtons.clear();
     m_remoteEdges.begin();
-    bool onPage = mode() == Mode::Page && !m_player.isOpen() && !m_pages.empty();
+    bool onPage = mode() == Mode::Page && !m_player->isOpen() && !m_pages.empty();
     m_remotes.setPointerToPage(onPage);
     auto tv = m_screen.pageRect(true);
     float width = m_screen.pageWidth(), height = m_screen.pageHeight();
@@ -3418,7 +3485,7 @@ void Session::readRemotes(VPADStatus& status)
             logLine("tilt: Wii Remote %d scrolling %s", event.channel, event.pointer ? "on, tip the remote to scroll" : "off");
     }
     if (m_tilt.on() && !onPage)
-        tiltStop(m_player.isOpen() ? "the player opened" : "the page isn't showing");
+        tiltStop(m_player->isOpen() ? "the player opened" : "the page isn't showing");
 }
 
 // ZL and ZR going down together start and end tilt scrolling, as the stock browser's do, so they
@@ -3426,7 +3493,7 @@ void Session::readRemotes(VPADStatus& status)
 // other has had its moment. With BISCOTTI_WEB_TILT_SCROLL=0 they stay as they were.
 void Session::tiltChord(uint32_t& pressed)
 {
-    bool usable = m_extras.tiltScroll && m_stockInput && mode() == Mode::Page && m_keyboard == Keyboard::None && !m_player.isOpen();
+    bool usable = m_extras.tiltScroll && m_stockInput && mode() == Mode::Page && m_keyboard == Keyboard::None && !m_player->isOpen();
     if (!usable) {
         m_shoulders.cancel();
         return;
@@ -3480,24 +3547,24 @@ void Session::remotesInPlayer()
     for (const auto& event : m_remotes.events()) {
         using Kind = Present::WiimoteEvent::Kind;
         if (event.kind == Kind::PointerMove) {
-            bool was = m_player.pointerShown();
+            bool was = m_player->pointerShown();
             uint32_t before = m_playerHover;
-            m_playerHover = m_player.pointerMove(event.x, event.y, now);
+            m_playerHover = m_player->pointerMove(event.x, event.y, now);
             if (!was)
                 logLine("media: a Wii Remote points at the TV, the player's bar shows there");
             if (m_playerHover != before) {
                 m_remotes.hover(m_playerHover);
                 if (m_playerHover) {
-                    logLine("media: the Wii Remote is over %s in the player", m_player.targetName(m_playerHover));
+                    logLine("media: the Wii Remote is over %s in the player", m_player->targetName(m_playerHover));
                     if (m_extras.playerSounds)
                         sound(Sound::PlayerTouchOn);
                 }
             }
             changed |= !was || m_playerHover != before;
         } else if (event.kind == Kind::PointerHide) {
-            if (m_player.pointerShown())
+            if (m_player->pointerShown())
                 logLine("media: the Wii Remote left the TV, the player's bar goes from it");
-            m_player.pointerHide();
+            m_player->pointerHide();
             if (m_playerHover)
                 m_remotes.hover(0);
             m_playerHover = 0;
@@ -3505,8 +3572,8 @@ void Session::remotesInPlayer()
         } else if (event.kind == Kind::PointerUp) {
             double padX, padY;
             PlayerTransport::fromTv(event.x, event.y, padX, padY);
-            logLine("media: a Wii Remote click on %s in the player", m_player.partName(static_cast<int>(padX), static_cast<int>(padY)));
-            m_player.pointerClick(event.x, event.y, now);
+            logLine("media: a Wii Remote click on %s in the player", m_player->partName(static_cast<int>(padX), static_cast<int>(padY)));
+            m_player->pointerClick(event.x, event.y, now);
             changed = true;
         }
     }
@@ -3676,7 +3743,7 @@ void Session::logTouch() const
     if (!m_touchOwner.owns(mode()))
         snprintf(on, sizeof(on), "nothing, the screen changed under it");
     else if (m_touchOnVideoControls)
-        snprintf(on, sizeof(on), "video controls %s", m_videoControls.touchedPart());
+        snprintf(on, sizeof(on), "video controls %s", m_videoControls->touchedPart());
     else if (m_touchOnPlayer)
         snprintf(on, sizeof(on), "full-screen player %s", m_playerPart);
     else if (m_touchDownHit.target == Target::Book)
@@ -3871,6 +3938,8 @@ void Session::pageInput(VPADStatus& status, uint32_t pressed, const Touch& touch
         // A on a text field that has focus brings the keyboard back.
         Biscotti::TextField field;
         if (view.focusedTextField(field)) {
+            loginFieldPicked(current());
+            view.focusedTextField(field);
             showFieldKeyboard(field);
             // The page never saw this A go down, so it doesn't see it come up.
             m_keyboardButtons |= VPAD_BUTTON_A;
@@ -4203,7 +4272,7 @@ PressSpec Session::pressSpec(const Hit& hit) const
     const PressSpec row { Sound::TouchOn, Sound::Count, false };
     switch (mode()) {
     case Mode::Page:
-        if (m_player.isOpen())
+        if (m_player->isOpen())
             return { };
         switch (hit.target) {
         case Target::Close:
@@ -4698,7 +4767,7 @@ void Session::fillBook()
         if (!bookmark)
             continue;
         auto icon = m_bookIcons.find(bookmark->url);
-        book.slots[slot] = { true, bookmark->title.empty() ? bookmark->url : bookmark->title,
+        book.slots[slot] = { true, bookmark->title.empty() ? firstCharacters(bookmark->url, kAddressLength) : bookmark->title,
             icon == m_bookIcons.end() ? nullptr : icon->second };
     }
     // The add button goes by the page showing: a web address the book can hold, not in it yet,
@@ -4706,7 +4775,7 @@ void Session::fillBook()
     auto& page = current();
     std::string url = isStartPage(page.address) ? std::string() : page.address;
     bool web = !url.compare(0, 7, "http://") || !url.compare(0, 8, "https://");
-    book.addTitle = page.title.empty() ? url : page.title;
+    book.addTitle = page.title.empty() ? firstCharacters(url, kAddressLength) : page.title;
     book.addIcon = page.icon;
     if (m_bookmarks.full())
         book.add = BookAdd::Full;
@@ -5010,7 +5079,10 @@ void Session::finishEdit()
         m_bookmarks.save();
         auto icon = m_bookIcons.find(oldURL);
         if (icon != m_bookIcons.end() && oldURL != book.editUrl) {
-            m_bookIcons[book.editUrl] = icon->second;
+            // An address with an icon already keeps its own, as it does on the card.
+            auto& kept = m_bookIcons[book.editUrl];
+            if (!kept)
+                kept = icon->second;
             if (m_bookmarks.find(oldURL) < 0)
                 m_bookIcons.erase(oldURL);
         }
@@ -5408,7 +5480,9 @@ void Session::startAdBlock()
 {
     m_adBlockSwitch = adBlockSwitch(getenv("BISCOTTI_WEB_ADBLOCK"));
     uint64_t size = 0;
-    m_adList = checkAdList(std::string(kDataDir) + "/" + kAdBlockListName, size);
+    std::string listPath = std::string(kDataDir) + "/" + kAdBlockListName;
+    wiiu_recover_file(listPath.c_str());
+    m_adList = checkAdList(listPath, size);
     const char* state = m_adList == AdListState::Missing ? "not there"
         : m_adList == AdListState::TooBig                ? "over the bound, not used"
         : m_adList == AdListState::NotAList               ? "not a filter list, not used"
@@ -5502,8 +5576,11 @@ void Session::startAdListUpdate(const char* why, bool fetch)
         const char* url = getenv(source->urlSwitch);
         plan.fetch.push_back({ *source, url && *url ? url : source->url, true });
     }
-    if (!m_adLists->start(std::move(plan)))
+    if (!m_adLists->start(std::move(plan))) {
+        if (!m_adLists->running())
+            logWarning("adblock: %s, but the update's thread didn't start", why);
         return;
+    }
     m_adListError.clear();
     logLine("adblock: %s, %s", why, fetch ? "checking the lists" : "putting adblock.txt together");
 }
@@ -5548,7 +5625,7 @@ void Session::runAdLists()
             outcome.detail.empty() ? "" : ", ", outcome.detail.c_str());
     }
     m_adListMeta = report.meta;
-    // A failed background check keeps the list it had and says nothing in Settings.
+    // The first thing that failed, which the Settings row shows. Empty when nothing did.
     m_adListError = report.error;
     if (report.joined) {
         uint64_t size = 0;
@@ -6022,7 +6099,7 @@ void Session::clearBrowsingTraces()
     m_playerSites.clear();
     m_playerSitesRead = true;
     removeSaved(userData() + "/adblock-log.txt");
-    removeSaved(std::string(kDataDir) + "/player.txt");
+    removeSaved(kPlayerPath);
     removeSaved(userData() + "/tips.txt");
     logLine("history: adblock-log.txt, player.txt and tips.txt removed");
 }
@@ -6116,7 +6193,9 @@ void Session::checkResetDone()
 void Session::openLogins()
 {
     const std::string& folder = userData();
-    if (folder != kDataDir) {
+    // A user whose slot was another account's has a folder of their own and takes over nothing.
+    bool slotsFolder = folder != kDataDir && folder == userFolder(kDataDir, userSlot);
+    if (slotsFolder) {
         // A save to the shared one that got cut off left logins.bin.new.
         wiiu_recover_file((std::string(kDataDir) + "/logins.bin").c_str());
         takeSharedFile(kDataDir, userSlot, "logins.bin", [](const std::string& line) { logLine("%s", line.c_str()); }, wiiu_files_fsync_here);
@@ -6132,8 +6211,8 @@ void Session::openLogins()
     else if (start == ProxyStart::Dropped)
         logLine("logins: settings.txt's proxy password dropped, logins.bin has a newer one");
     // The shared settings.txt this user took over keeps an older file's password until then.
-    if (folder != kDataDir && sharedFilesOwner(kDataDir) == userSlot) {
-        SettingsStore shared(kDataDir);
+    if (slotsFolder && sharedFilesOwner(kDataDir) == userSlot) {
+        SettingsStore shared(kDataDir, logLine);
         if (dropSharedPassword(shared, sealedOnCard))
             logLine("logins: the shared settings.txt's proxy password dropped, this user's logins.bin has one");
     }
@@ -6209,7 +6288,7 @@ void Session::loginSubmitted(Page& page, const std::string& origin, const std::s
     });
     logPage(page, "logins: a login form went, asking to %s", update ? "update the password" : "save it");
     std::vector<std::string> buttons = update ? std::vector<std::string> { stockText("Dialog_Password_NotNowBtn"), stockText("Dialog_Password_UpdateBtn") } : std::vector<std::string> { stockText("Dialog_Password_NotNowBtn"), stockText("Dialog_Password_NeverForThisSiteBtn"), stockText("Dialog_Password_SaveBtn") };
-    askLater(update ? stockText("Dialog_Password_Update") : stockText("Dialog_Password_Save"), std::move(buttons), [this, login, update](int answer) {
+    askLater(fromPage(page, update ? stockText("Dialog_Password_Update") : stockText("Dialog_Password_Save")), std::move(buttons), [this, login, update](int answer) {
         auto& records = m_logins->records();
         bool keep = answer == (update ? 1 : 2);
         if (!update && answer == 1) {
@@ -6228,9 +6307,27 @@ void Session::loginSubmitted(Page& page, const std::string& origin, const std::s
     });
 }
 
-// A field of a login form took focus: the login saved for the site goes in, the one used last. A
-// keyboard already up for the field opens again with what went in.
+// A field of a login form took focus. The login saved for the site goes in when the user picked the
+// field, and otherwise waits until they do.
 void Session::loginFormFocused(Page& page, const std::string& origin)
+{
+    if (!page.loginPick.reported(&page == &current() && userFocuses())) {
+        logPage(page, "logins: the page focused a login form, not filled until the field is picked");
+        return;
+    }
+    fillSavedLogin(page, origin);
+}
+
+void Session::loginFieldPicked(Page& page)
+{
+    std::string origin;
+    if (page.loginPick.waiting() && page.loginPick.picked(m_extras.savedLogins && page.tab->loginFieldFocused(origin)))
+        fillSavedLogin(page, origin);
+}
+
+// Puts in the login saved for the site, the one used last. A keyboard already up for the field opens
+// again with what went in.
+void Session::fillSavedLogin(Page& page, const std::string& origin)
 {
     auto& records = m_logins->records();
     if (const char* refusal = loginRefusal(page, origin)) {
@@ -6657,7 +6754,7 @@ void Session::runStartReload()
         return;
     }
     bool somethingUp = m_keyboard != Keyboard::None || !m_state.list.empty() || (m_holdMenu && m_holdMenu->model().isOpen())
-        || (m_viewer && m_viewer->isOpen()) || m_player.isOpen() || current().loading;
+        || (m_viewer && m_viewer->isOpen()) || m_player->isOpen() || current().loading;
     if (!startReloadReady(nowMs(), m_lastTouchAt, m_touching, somethingUp))
         return;
     m_startReloadPending = false;
@@ -6759,7 +6856,7 @@ void Session::runTips()
         m_longPlayDone = true;
         m_tipWaiting = &kTipLongPlay;
     }
-    bool room = mode() == Mode::Page && m_keyboard == Keyboard::None && !m_player.isOpen() && !(m_viewer && m_viewer->isOpen()) && !m_state.toolbarHidden;
+    bool room = mode() == Mode::Page && m_keyboard == Keyboard::None && !m_player->isOpen() && !(m_viewer && m_viewer->isOpen()) && !m_state.toolbarHidden;
     if (!room) {
         m_tipsReadyAt = 0;
         if (m_tips->dismiss(now))
@@ -6912,13 +7009,14 @@ void Session::loadMessages(const Look& look)
         static_cast<unsigned>(Messages::active().englishSize()));
 }
 
-// HOME is refused while the loading screen is up, and a press of it shows the crossed-out house.
+// HOME is refused while the loading screen is up, for 5 s at most, and a press of it then shows the
+// crossed-out house.
 void Session::runHome()
 {
     if (!m_homeNix)
         return;
     double now = nowMs();
-    bool loading = m_loadScreen && m_loadScreen->visible(now);
+    bool loading = m_loadScreen && HomeNixTimer::loadingRefuses(m_loadScreen->visible(now), m_loadScreen->shownFor(now));
     if (m_homeNix->refuse(loading)) {
         OSEnableHomeButtonMenu(!loading);
         logLine("home: the HOME menu is %s", loading ? "refused while the loading screen is up" : "back");
@@ -7335,6 +7433,8 @@ void Session::setZoom(Page& page, double zoom)
 void Session::load(Page& page, const std::string& url)
 {
     std::string address = builtinAddress(url);
+    if (address != url && !address.compare(0, 5, "data:"))
+        m_packedPages[address] = url;
     logPage(page, "open %s", forLog(address).c_str());
     page.tab->view().load(address);
     if (!youTubeWatchId(address).empty())
@@ -7356,6 +7456,17 @@ void Session::openLighterYouTube(Page& page, const std::string& embed)
     logPage(page, "the video alone on the lighter YouTube page, Back returns to the watch page");
     load(page, embed);
     releaseLater("the lighter YouTube page");
+}
+
+std::string Session::shownAddress(const std::string& address) const
+{
+    if (isStartPage(address))
+        return { };
+    for (auto& [data, name] : m_packedPages) {
+        if (isPackedPage(address, data))
+            return name;
+    }
+    return cutAddress(address, kAddressLength);
 }
 
 std::string Session::builtinAddress(const std::string& url)
@@ -7421,7 +7532,7 @@ void Session::collectVideoControls(VideoWork& work)
     m_mediaPlaying = false;
     for (auto& element : work.elements)
         m_mediaPlaying = m_mediaPlaying || (!element.paused && !element.ended);
-    work.changed = m_videoControls.update(work.elements, tab.scale(), nowMs() / 1000);
+    work.changed = m_videoControls->update(work.elements, tab.scale(), nowMs() / 1000);
     work.changed = std::exchange(m_videoControlsStale, false) || work.changed;
     // The box of the <video> with the screen, for the Screen's sync trace.
     for (auto& element : work.elements) {
@@ -7432,7 +7543,7 @@ void Session::collectVideoControls(VideoWork& work)
     }
     if (m_controlsWithPage && work.changed) {
         std::vector<Quad> quads;
-        m_videoControls.emit(quads, { 0, 0, m_width, m_height }, m_width, m_height);
+        m_videoControls->emit(quads, { 0, 0, m_width, m_height }, m_width, m_height);
         m_screen.setPageQuads(m_layer->pageQuads(quads), work.anchored ? &work.screenBox : nullptr);
     }
 }
@@ -7444,8 +7555,8 @@ void Session::answerVideoControls(VideoWork& work)
     auto& tab = *page.tab;
     auto& elements = work.elements;
     bool changed = work.changed;
-    bool playerWas = m_player.isOpen();
-    int code = m_videoControls.send(tab, [this, &page](const Biscotti::MediaElement& element, int track) {
+    bool playerWas = m_player->isOpen();
+    int code = m_videoControls->send(tab, [this, &page](const Biscotti::MediaElement& element, int track) {
         if (m_extras.playerMenu)
             keepCaptionsPick(hostOf(page.address), element, track);
     });
@@ -7469,7 +7580,7 @@ void Session::answerVideoControls(VideoWork& work)
         }
     }
     applySitePicks(page, elements);
-    if (auto ask = m_videoControls.takeMenuRequest(); ask.id) {
+    if (auto ask = m_videoControls->takeMenuRequest(); ask.id) {
         for (auto& element : elements) {
             if (element.id == ask.id) {
                 bool captions = ask.ask == Present::MediaControls::Controls::MenuAsk::Captions;
@@ -7481,8 +7592,8 @@ void Session::answerVideoControls(VideoWork& work)
         runPlayer(page, elements);
     else {
         // Only the player reads the play starts, so with it off they'd pile up.
-        m_videoControls.takePlayStarts();
-        if (uint64_t id = m_videoControls.takeFullscreenRequest()) {
+        m_videoControls->takePlayStarts();
+        if (uint64_t id = m_videoControls->takeFullscreenRequest()) {
             const Biscotti::MediaElement* found = nullptr;
             for (auto& element : elements)
                 found = element.id == id ? &element : found;
@@ -7492,7 +7603,7 @@ void Session::answerVideoControls(VideoWork& work)
     }
     // The quads were made before the player opened or closed, so the next frame makes them again.
     if (m_controlsWithPage) {
-        if (m_player.isOpen() != playerWas)
+        if (m_player->isOpen() != playerWas)
             m_videoControlsStale = true;
         return;
     }
@@ -7532,8 +7643,8 @@ void Session::runPlayer(Page& page, const std::vector<Biscotti::MediaElement>& e
         }
         return nullptr;
     };
-    uint64_t request = m_videoControls.takeFullscreenRequest();
-    auto starts = m_videoControls.takePlayStarts();
+    uint64_t request = m_videoControls->takeFullscreenRequest();
+    auto starts = m_videoControls->takePlayStarts();
     // The video a wiiu.videoplayer call opens the player on: the one in the page's fullscreen if it
     // is playing, else the first playing one.
     const Biscotti::MediaElement* callable = nullptr;
@@ -7547,31 +7658,31 @@ void Session::runPlayer(Page& page, const std::vector<Biscotti::MediaElement>& e
         if (!callable)
             callable = &element;
     }
-    if (m_player.isOpen() && page.id == m_playerPage)
+    if (m_player->isOpen() && page.id == m_playerPage)
         callable = nullptr;
     page.videoMode.setCandidate(callable != nullptr);
-    bool playerHere = m_player.isOpen() && page.id == m_playerPage;
+    bool playerHere = m_player->isOpen() && page.id == m_playerPage;
     for (auto& call : page.videoMode.takeCalls()) {
         const char* applied = playerHere ? (call.mode >= 0 ? "applied to the open player" : "closes the player")
-            : m_player.isOpen() ? "ignored, another page has the player"
+            : m_player->isOpen() ? "ignored, another page has the player"
             : call.mode >= 0 ? "opens the player" : "opens the player, then closes it";
         if (call.mode >= 0)
             logLine("media: the page called wiiu.videoplayer.%s(%d) on element %llu: %s", call.name, call.mode,
-                static_cast<unsigned long long>(callable ? callable->id : m_player.element()),
+                static_cast<unsigned long long>(callable ? callable->id : m_player->element()),
                 call.accepted ? applied : "refused, no video is playing and the player is closed");
         else
             logLine("media: the page called wiiu.videoplayer.%s() on element %llu: %s", call.name,
-                static_cast<unsigned long long>(callable ? callable->id : m_player.element()),
+                static_cast<unsigned long long>(callable ? callable->id : m_player->element()),
                 call.accepted ? applied : "refused, no video is playing and the player is closed");
     }
-    if (m_player.isOpen() && (page.id != m_playerPage || !find(m_player.element())))
+    if (m_player->isOpen() && (page.id != m_playerPage || !find(m_player->element())))
         closePlayer(page.id != m_playerPage ? "its page went" : "its element went", false);
     const Biscotti::MediaElement* opening = nullptr;
     const char* why = nullptr;
     // On a video in the page's own fullscreen the button is the way out of it.
     if (request && find(request) && leavePageFullscreen(page, *find(request), "its fullscreen button"))
         request = 0;
-    if (request && request != m_player.element()) {
+    if (request && request != m_player->element()) {
         opening = find(request);
         why = "its fullscreen button";
     }
@@ -7581,7 +7692,7 @@ void Session::runPlayer(Page& page, const std::vector<Biscotti::MediaElement>& e
     std::vector<uint64_t> waiting;
     for (uint64_t id : m_pendingStarts) {
         const Biscotti::MediaElement* started = find(id);
-        if (!started || started->paused || started->ended || started->error || id == m_player.element())
+        if (!started || started->paused || started->ended || started->error || id == m_player->element())
             continue;
         PlayerPolicy::Start start;
         start.video = started->video;
@@ -7637,13 +7748,13 @@ void Session::runPlayer(Page& page, const std::vector<Biscotti::MediaElement>& e
     }
     if (m_playerPolicy.fullscreenOpens(inFullscreen ? inFullscreen->id : 0, inFullscreen && inFullscreen->playsInline,
             inFullscreen && !inFullscreen->paused && !inFullscreen->ended, inFullscreen && !inFullscreen->fullscreenAround)
-        && !opening && inFullscreen->id != m_player.element()) {
+        && !opening && inFullscreen->id != m_player->element()) {
         opening = inFullscreen;
         why = "the page's fullscreen";
     }
     int calledMode = page.videoMode.viewMode();
     bool called = page.videoMode.takeOpen();
-    if (called && !opening && !m_player.isOpen() && callable) {
+    if (called && !opening && !m_player->isOpen() && callable) {
         opening = callable;
         why = "a wiiu.videoplayer call";
         m_tvOnlyNext = calledMode == 1;
@@ -7654,23 +7765,23 @@ void Session::runPlayer(Page& page, const std::vector<Biscotti::MediaElement>& e
     }
     if (opening) {
         // Another video starting takes the player over, on the screens it had.
-        if (m_player.isOpen()) {
-            m_tvOnlyNext = m_player.tvOnly();
+        if (m_player->isOpen()) {
+            m_tvOnlyNext = m_player->tvOnly();
             closePlayer("another video started", false);
         }
         openPlayer(page, *opening, why, now);
         if (request == opening->id && opening->paused)
             page.tab->mediaCommand(opening->id, Biscotti::MediaCommand::Play, 0, Biscotti::MediaInput::Touch);
     }
-    if (!m_player.isOpen()) {
+    if (!m_player->isOpen()) {
         m_videoPlaying = false;
         return;
     }
 
-    uint64_t id = m_player.element();
+    uint64_t id = m_player->element();
     const Biscotti::MediaElement* element = find(id);
     m_videoPlaying = !element->paused && !element->ended;
-    page.videoMode.update(true, m_player.tvOnly());
+    page.videoMode.update(true, m_player->tvOnly());
     auto asked = page.videoMode.take();
     if (asked.end) {
         closePlayer("the page called wiiu.videoplayer.end()", true);
@@ -7678,12 +7789,12 @@ void Session::runPlayer(Page& page, const std::vector<Biscotti::MediaElement>& e
     }
     if (asked.viewMode >= 0) {
         logLine("media: the page set wiiu.videoplayer.viewMode to %d", asked.viewMode);
-        m_player.setTvOnly(asked.viewMode == 1, now);
+        m_player->setTvOnly(asked.viewMode == 1, now);
     }
-    m_player.setMenuUsable(m_extras.playerMenu && PlayerMenu::hasRows(*element));
-    m_player.setTransport(PlayerTransport::shown(*element, elements));
-    bool changed = m_player.update(*element, m_videoControls.spinner(id, now), now);
-    for (auto& out : m_player.takeCommands()) {
+    m_player->setMenuUsable(m_extras.playerMenu && PlayerMenu::hasRows(*element));
+    m_player->setTransport(PlayerTransport::shown(*element, elements));
+    bool changed = m_player->update(*element, m_videoControls->spinner(id, now), now);
+    for (auto& out : m_player->takeCommands()) {
         if (out.command == Biscotti::MediaCommand::Play && element->ended)
             logLine("media: full-screen player restarts element %llu from the end", static_cast<unsigned long long>(id));
         if (out.command == Biscotti::MediaCommand::BeginScrub)
@@ -7703,7 +7814,7 @@ void Session::runPlayer(Page& page, const std::vector<Biscotti::MediaElement>& e
             continue;
         logLine("media: full-screen player %s element %llu, gone", commandName(out.command), static_cast<unsigned long long>(id));
     }
-    for (auto button : m_player.takeTransport()) {
+    for (auto button : m_player->takeTransport()) {
         using PlayerTransport::Button;
         if (button == Button::Back || button == Button::Forward) {
             double target = PlayerTransport::skipTarget(*element, button == Button::Back ? -PlayerTransport::kSkip : PlayerTransport::kSkip);
@@ -7712,23 +7823,23 @@ void Session::runPlayer(Page& page, const std::vector<Biscotti::MediaElement>& e
             double by = button == Button::Back ? -PlayerTransport::kSkip : PlayerTransport::kSkip;
             if (PlayerTransport::skipsBySession(*element, by)) {
                 logLine("media: full-screen player asks the page's media session to seek element %llu by %.0f s", static_cast<unsigned long long>(id), by);
-                if (page.tab->mediaCommand(id, Biscotti::MediaCommand::SessionSeekBy, by, m_player.lastInput()))
+                if (page.tab->mediaCommand(id, Biscotti::MediaCommand::SessionSeekBy, by, m_player->lastInput()))
                     continue;
             }
-            page.tab->mediaCommand(id, Biscotti::MediaCommand::Seek, target, m_player.lastInput());
+            page.tab->mediaCommand(id, Biscotti::MediaCommand::Seek, target, m_player->lastInput());
             continue;
         }
         stepPlayer(page, *element, elements, button == Button::Next ? 1 : -1);
         // A step to another element closed this player and opened that one's.
-        if (m_player.element() != id)
+        if (m_player->element() != id)
             return;
     }
-    playCues(m_player.takeCues());
-    for (bool shown : m_player.takeBarMoves())
+    playCues(m_player->takeCues());
+    for (bool shown : m_player->takeBarMoves())
         logLine("media: full-screen player %s the bar on element %llu", shown ? "shows" : "hides", static_cast<unsigned long long>(id));
-    if (m_player.takeCaptionsMenu())
+    if (m_player->takeCaptionsMenu())
         openPlayerMenu(page, *element, static_cast<int>(PlayerMenu::Row::Captions), Biscotti::MediaInput::Touch);
-    for (auto action : m_player.takeActions()) {
+    for (auto action : m_player->takeActions()) {
         if (action == Present::MediaToolbar::Action::Close) {
             // A player the page's fullscreen opened takes the page out of it too, so the video is
             // back where it was in the page.
@@ -7739,18 +7850,18 @@ void Session::runPlayer(Page& page, const std::vector<Biscotti::MediaElement>& e
             return;
         }
         if (action == Present::MediaToolbar::Action::Menu) {
-            openPlayerMenu(page, *element, -1, m_player.lastInput());
+            openPlayerMenu(page, *element, -1, m_player->lastInput());
             continue;
         }
         // The next video opens on the screens this one goes to.
-        m_tvOnlyNext = m_player.tvOnly();
+        m_tvOnlyNext = m_player->tvOnly();
         if (m_extras.uiSoundsExtra)
-            sound(m_player.tvOnly() ? Sound::TvOnlyOn : Sound::TvOnlyOff);
+            sound(m_player->tvOnly() ? Sound::TvOnlyOn : Sound::TvOnlyOff);
         logLine("media: full-screen player shows element %llu %s", static_cast<unsigned long long>(id),
-            m_player.tvOnly() ? "on the TV alone, the page on the GamePad" : "on both screens");
+            m_player->tvOnly() ? "on the TV alone, the page on the GamePad" : "on both screens");
         placePlayer();
     }
-    if (m_player.zoom() != m_playerZoom)
+    if (m_player->zoom() != m_playerZoom)
         placePlayer();
     if (changed) {
         ++m_state.pageOverlay;
@@ -7768,7 +7879,7 @@ void Session::stepPlayer(Page& page, const Biscotti::MediaElement& element, cons
         logLine("media: full-screen player asks the page's media session for the %s track, element %llu", which,
             static_cast<unsigned long long>(element.id));
         auto command = direction > 0 ? Biscotti::MediaCommand::NextTrack : Biscotti::MediaCommand::PreviousTrack;
-        if (!page.tab->mediaCommand(element.id, command, 0, m_player.lastInput()))
+        if (!page.tab->mediaCommand(element.id, command, 0, m_player->lastInput()))
             logLine("media: the page's media session took no %s track", which);
         return;
     }
@@ -7784,9 +7895,9 @@ void Session::stepPlayer(Page& page, const Biscotti::MediaElement& element, cons
     logLine("media: full-screen player goes to the %s element in %s's list, %llu to %llu", which, element.playlist.c_str(),
         static_cast<unsigned long long>(element.id), static_cast<unsigned long long>(to->id));
     double now = nowMs() / 1000;
-    m_tvOnlyNext = m_player.tvOnly();
+    m_tvOnlyNext = m_player->tvOnly();
     if (!element.paused)
-        page.tab->mediaCommand(element.id, Biscotti::MediaCommand::Pause, 0, m_player.lastInput());
+        page.tab->mediaCommand(element.id, Biscotti::MediaCommand::Pause, 0, m_player->lastInput());
     closePlayer("a step along the page's list", false);
     openPlayer(page, *to, "a step along the page's list", now);
     page.tab->mediaCommand(to->id, Biscotti::MediaCommand::Play, 0, Biscotti::MediaInput::Button);
@@ -7796,7 +7907,7 @@ void Session::openPlayer(Page& page, const Biscotti::MediaElement& element, cons
 {
     bool tvOnly = std::exchange(m_tvOnlyNext, false);
     m_playerPolicy.handedToPlayer(element.id, PlayerPolicy::hasArea(element.shown, element.box.width, element.box.height));
-    m_player.open(element, tvOnly, now, !m_extras.playerMenu, m_extras.playerMenu);
+    m_player->open(element, tvOnly, now, !m_extras.playerMenu, m_extras.playerMenu);
     m_playerPage = page.id;
     page.videoMode.update(true, tvOnly);
     m_touchOnPlayer = false;
@@ -7809,17 +7920,17 @@ void Session::openPlayer(Page& page, const Biscotti::MediaElement& element, cons
 // backToPage pauses a playing video with the pause mark over it in the page.
 void Session::closePlayer(const char* why, bool backToPage)
 {
-    uint64_t id = m_player.element();
+    uint64_t id = m_player->element();
     Page* page = pageById(m_playerPage);
     m_playerScrubbing = false;
     // R held as the player goes: the element goes back to its own speed.
-    if (m_player.fast() && page)
-        page->tab->mediaCommand(id, Biscotti::MediaCommand::Rate, m_player.rateBeforeFast(), Biscotti::MediaInput::Button);
+    if (m_player->fast() && page)
+        page->tab->mediaCommand(id, Biscotti::MediaCommand::Rate, m_player->rateBeforeFast(), Biscotti::MediaInput::Button);
     if (page)
         page->videoMode.update(false, false);
     if (backToPage)
-        m_videoControls.leftFullscreen(id, nowMs() / 1000, m_player.lastInput());
-    m_player.close();
+        m_videoControls->leftFullscreen(id, nowMs() / 1000, m_player->lastInput());
+    m_player->close();
     m_touchOnPlayer = false;
     logLine("media: full-screen player closes on element %llu, %s", static_cast<unsigned long long>(id), why);
     placePlayer();
@@ -7890,6 +8001,7 @@ void Session::openPlayerMenu(Page& page, const Biscotti::MediaElement& element, 
             logLine("media: %s set to %s on element %llu", PlayerMenu::name(which), labels[choice].c_str(), static_cast<unsigned long long>(id));
             return now->tab->mediaCommand(id, pick.command, pick.value, from);
         };
+        loadPlayerSites();
         switch (PlayerMenu::answer(which, shown, found ? &*found : nullptr, choice, send, m_playerSites, host, kept)) {
         case PlayerMenu::Answer::None:
             logLine("media: %s list closed on element %llu with no pick", PlayerMenu::name(which), static_cast<unsigned long long>(id));
@@ -7912,9 +8024,8 @@ void Session::openPlayerMenu(Page& page, const Biscotti::MediaElement& element, 
         }
         m_sitePicksDone[id].done |= PlayerMenu::sitePickBit(which);
         if (kept) {
-            std::string text = m_playerSites.text();
-            wiiu_writer_save((std::string(kDataDir) + "/player.txt").c_str(), text.data(), text.size());
-            logLine("media: kept the %s pick for %s in player.txt", PlayerMenu::name(which), host.c_str());
+            m_playerFile.save(kPlayerPath, m_playerSites.text());
+            logLine("media: kept the %s pick for %s", PlayerMenu::name(which), host.c_str());
         }
     };
 }
@@ -7923,12 +8034,23 @@ void Session::openPlayerMenu(Page& page, const Biscotti::MediaElement& element, 
 // track it shows, or off.
 void Session::keepCaptionsPick(const std::string& host, const Biscotti::MediaElement& element, int track)
 {
+    loadPlayerSites();
     m_sitePicksDone[element.id].done |= PlayerMenu::kSitePickCaptions;
     if (!m_playerSites.keepCaptionsCommand(host, element, track))
         return;
-    std::string text = m_playerSites.text();
-    wiiu_writer_save((std::string(kDataDir) + "/player.txt").c_str(), text.data(), text.size());
-    logLine("media: kept the captions pick for %s in player.txt, %s", host.c_str(), PlayerMenu::captionsKey(element, track).c_str());
+    m_playerFile.save(kPlayerPath, m_playerSites.text());
+    logLine("media: kept the captions pick for %s, %s", host.c_str(),
+        PlayerMenu::captionsKey(element, track).c_str());
+}
+
+void Session::loadPlayerSites()
+{
+    if (m_playerSitesRead)
+        return;
+    m_playerSitesRead = true;
+    std::string text;
+    m_playerFile.read(kPlayerPath, text, SIZE_MAX);
+    m_playerSites.parse(text);
 }
 
 // A site's kept caption, quality and audio picks go to each of its videos once, as soon as the
@@ -7937,14 +8059,7 @@ void Session::applySitePicks(Page& page, const std::vector<Biscotti::MediaElemen
 {
     if (!m_extras.playerMenu)
         return;
-    if (!m_playerSitesRead) {
-        m_playerSitesRead = true;
-        std::string path = std::string(kDataDir) + "/player.txt";
-        wiiu_recover_file(path.c_str());
-        std::string text;
-        Present::readFile(path, text, SIZE_MAX);
-        m_playerSites.parse(text);
-    }
+    loadPlayerSites();
     std::string host;
     for (auto& element : elements) {
         if (!element.video)
@@ -7995,12 +8110,12 @@ void Session::placePlayer()
 {
     Present::Rect tv;
     Present::Rect gamePad;
-    if (m_player.isOpen()) {
+    if (m_player->isOpen()) {
         tv = { 0, 0, m_width, m_height };
-        if (!m_player.tvOnly())
+        if (!m_player->tvOnly())
             gamePad = { 0, 0, kGamePadWidth, kGamePadHeight };
     }
-    m_playerZoom = m_player.zoom();
+    m_playerZoom = m_player->zoom();
     m_screen.setVideoBox(true, tv, static_cast<float>(m_playerZoom));
     m_screen.setVideoBox(false, gamePad, static_cast<float>(m_playerZoom));
     ++m_state.pageOverlay;
@@ -8014,40 +8129,40 @@ void Session::playerInput(VPADStatus& status, uint32_t pressed, const Touch& tou
 {
     double now = nowMs() / 1000;
     if (status.hold & VPAD_BUTTON_HOME) {
-        m_player.cancel(now);
+        m_player->cancel(now);
         m_touchOnPlayer = false;
         return;
     }
-    m_player.keys(status, now);
+    m_player->keys(status, now);
     remotesInPlayer();
-    bool bar = m_touchOnPlayer || (touch.phase == Touch::Phase::Began && m_player.takesTouch(touch.x, touch.y));
+    bool bar = m_touchOnPlayer || (touch.phase == Touch::Phase::Began && m_player->takesTouch(touch.x, touch.y));
     if (bar) {
         switch (touch.phase) {
         case Touch::Phase::Began:
             m_touchOnPlayer = true;
-            m_playerPart = m_player.partName(touch.x, touch.y);
-            m_player.touch(touch.x, touch.y, now);
+            m_playerPart = m_player->partName(touch.x, touch.y);
+            m_player->touch(touch.x, touch.y, now);
             break;
         case Touch::Phase::Moved:
-            m_player.touch(touch.x, touch.y, now);
+            m_player->touch(touch.x, touch.y, now);
             break;
         case Touch::Phase::Ended:
-            m_player.release(now);
+            m_player->release(now);
             m_touchOnPlayer = false;
             break;
         case Touch::Phase::None:
             break;
         }
     }
-    if (!m_player.tvOnly())
+    if (!m_player->tvOnly())
         return;
     // Plus is the player's settings button, where it would zoom the page.
     constexpr uint32_t kBarButtons = VPAD_BUTTON_A | VPAD_BUTTON_B | VPAD_BUTTON_X | VPAD_BUTTON_L | VPAD_BUTTON_R | VPAD_BUTTON_LEFT | VPAD_BUTTON_RIGHT
         | VPAD_BUTTON_PLUS | VPAD_BUTTON_STICK_L | VPAD_STICK_L_EMULATION_LEFT | VPAD_STICK_L_EMULATION_RIGHT | VPAD_STICK_L_EMULATION_UP
         | VPAD_STICK_L_EMULATION_DOWN;
     // Y turns the cues off and on for a video that has them, where it would open the bookmarks.
-    uint32_t barButtons = kBarButtons | (m_player.takesY() ? VPAD_BUTTON_Y : 0) | (m_player.takesZl() ? VPAD_BUTTON_ZL : 0)
-        | (m_player.takesZr() ? VPAD_BUTTON_ZR : 0);
+    uint32_t barButtons = kBarButtons | (m_player->takesY() ? VPAD_BUTTON_Y : 0) | (m_player->takesZl() ? VPAD_BUTTON_ZL : 0)
+        | (m_player->takesZr() ? VPAD_BUTTON_ZR : 0);
     VPADStatus page = status;
     page.hold &= ~barButtons;
     page.trigger &= ~barButtons;
@@ -8069,15 +8184,15 @@ bool Session::videoControlsTouch(const Touch& touch)
     double y = double(touch.y - rect.y) * m_height / rect.height;
     switch (touch.phase) {
     case Touch::Phase::Began:
-        m_touchOnVideoControls = m_videoControls.press(x, y, nowMs() / 1000);
+        m_touchOnVideoControls = m_videoControls->press(x, y, nowMs() / 1000);
         break;
     case Touch::Phase::Moved:
         if (m_touchOnVideoControls)
-            m_videoControls.drag(x, y);
+            m_videoControls->drag(x, y);
         break;
     case Touch::Phase::Ended:
         if (m_touchOnVideoControls)
-            m_videoControls.release(x, y);
+            m_videoControls->release(x, y);
         return std::exchange(m_touchOnVideoControls, false);
     case Touch::Phase::None:
         break;
@@ -8110,14 +8225,14 @@ DialogForm Session::pageInfoDialog()
     Biscotti::Certificate certificate;
     bool has = tab.certificate(certificate);
     CertificateFacts facts = certificateFacts(certificate);
-    return pageInfoForm(m_state.address.empty() ? stockText("StartPage_Title") : tab.title(), m_state.address, security, has ? &facts : nullptr);
+    return pageInfoForm(m_state.address.empty() ? stockText("StartPage_Title") : cutText(tab.title(), kPageTitleBytes), m_state.address, security, has ? &facts : nullptr);
 }
 
 std::string Session::pageInfo()
 {
     // Each row's heading, then what it holds.
     auto& tab = *current().tab;
-    std::string text = stockText("PageInfo_PageTitle") + "\n" + (m_state.address.empty() ? stockText("StartPage_Title") : tab.title());
+    std::string text = stockText("PageInfo_PageTitle") + "\n" + (m_state.address.empty() ? stockText("StartPage_Title") : cutText(tab.title(), kPageTitleBytes));
     if (!m_state.address.empty())
         text += "\n" + stockText("PageInfo_Url") + "\n" + m_state.address;
     text += "\n" + stockText("PageInfo_Security") + "\n";
@@ -8297,13 +8412,27 @@ void Session::dropKeyboard(const char* why)
     redraw();
 }
 
+bool Session::userFocuses() const
+{
+    return m_extras.fieldFocus ? m_userInput != UserInput::None : nowMs() - m_lastInput < kFocusFollowsInput;
+}
+
+bool Session::pageDialogShows(Page& page)
+{
+    if (page.dialogRun.shows(m_turns))
+        return true;
+    if (page.dialogRun.firstRefused())
+        logPage(page, "dialog: over %d from one script, the rest don't show", kDialogsPerScript);
+    return false;
+}
+
 // A page's text field took focus. Only a tap or A the page is handling brings its keyboard up, as
 // on the console browser, not a page focusing a field by itself; A on it does after. Only the tab
 // showing gets one, since only it gets taps and A.
 void Session::fieldFocused(Page& page, const Biscotti::TextField& field)
 {
     double now = nowMs();
-    bool canRaise = m_extras.fieldFocus ? m_userInput != UserInput::None : now - m_lastInput < kFocusFollowsInput;
+    bool canRaise = userFocuses();
     auto move = focusMove(&page == &current(), m_keyboard == Keyboard::Field, m_keyboardPage == &page, m_keyboard != Keyboard::None, canRaise);
     bool raise = move == FocusMove::Raise;
     const char* last = m_lastInput <= 0 ? "none" : m_lastTap == m_lastInput ? "tap" : "A";
@@ -8313,8 +8442,11 @@ void Session::fieldFocused(Page& page, const Biscotti::TextField& field)
     // The page moved focus with the keyboard up, so its text would land in the new field.
     if (move == FocusMove::Drop)
         dropKeyboard("focus moved");
-    if (raise)
+    if (raise) {
         showFieldKeyboard(field);
+        // After the keyboard, which opens again with what goes in.
+        loginFieldPicked(page);
+    }
 }
 
 // Text typed so far into a page field's keyboard goes into the field, so the page sees input
@@ -8508,7 +8640,7 @@ int Session::ask(const std::string& text, std::vector<std::string> buttons, cons
     DialogForm message;
     bool scrolling = m_extras.infoDialogs && !title.empty() && text.find_first_not_of(" \n") != std::string::npos;
     if (scrolling) {
-        message = messageForm(text);
+        message = messageForm(pageDialogText(text));
         m_askForm = &message;
         logLine("dialog: \"%s\" up as a message that scrolls if it is taller than the box", title.c_str());
     }
@@ -8609,6 +8741,8 @@ bool Session::askPrompt(const std::string& message, const std::string& text, std
     auto hiddenButtons = std::exchange(m_state.dialogButtons, { stockText("Dialog_CancelBtn"), stockText("Dialog_Ok") });
     auto hiddenTitle = std::exchange(m_state.dialogTitle, stockText("Dialog_JavaScriptTitle"));
     auto hiddenField = std::exchange(m_state.dialogField, text);
+    // A form up in the app's own question would draw over the prompt.
+    auto hiddenForm = std::exchange(m_state.form, DialogForm { });
     m_state.promptCursor = 0;
     m_state.promptScroll = 0;
     m_formScroll.release();
@@ -8701,6 +8835,7 @@ bool Session::askPrompt(const std::string& message, const std::string& text, std
     m_state.dialogButtons = std::move(hiddenButtons);
     m_state.dialogTitle = std::move(hiddenTitle);
     m_state.dialogField = std::move(hiddenField);
+    m_state.form = std::move(hiddenForm);
     m_state.promptCursor = -1;
     m_state.promptScroll = 0;
     redraw();
@@ -9585,7 +9720,7 @@ void Session::runManual()
     if (!m_manual)
         return;
     double now = nowMs();
-    bool in = !m_player.isOpen() && !(m_viewer && m_viewer->isOpen()) && isManualAddress(current().tab->url(), m_manualAddress);
+    bool in = !m_player->isOpen() && !(m_viewer && m_viewer->isOpen()) && isPackedPage(current().tab->url(), m_manualAddress);
     if (in != m_manual->active()) {
         if (in) {
             m_manual->enter(now);
@@ -10203,7 +10338,7 @@ bool Session::findTouch(const Touch& touch)
 
 void Session::rumble(RumbleKind kind)
 {
-    if (!m_rumbleGate.allow(m_extras.rumble, kind, nowMs(), m_mediaPlaying || m_player.isOpen()))
+    if (!m_rumbleGate.allow(m_extras.rumble, kind, nowMs(), m_mediaPlaying || m_player->isOpen()))
         return;
     auto pattern = rumblePattern(kind);
     VPADControlMotor(VPAD_CHAN_0, pattern.steps, pattern.length);
@@ -10611,6 +10746,8 @@ void Session::closeTab(int index, bool askLeave)
     m_authFlows.erase(id);
     if (m_keyboardPage == closing)
         dropKeyboard("tab");
+    if (m_tapOnField == closing)
+        m_tapOnField = nullptr;
     if (index == m_current) {
         // The tab to its right comes up, or the one to its left for the last.
         m_current = index + 1 < static_cast<int>(m_pages.size()) ? index + 1 : index - 1;
@@ -10788,7 +10925,7 @@ void Session::redraw()
         return;
     if (!m_pages.empty()) {
         auto& page = current();
-        m_state.address = isStartPage(page.address) ? std::string() : page.address;
+        m_state.address = shownAddress(page.address);
         m_state.title = page.title;
         m_state.icon = page.icon;
         m_state.loading = page.loading;
@@ -10807,7 +10944,7 @@ void Session::redraw()
             if (title.empty())
                 title = hostOf(each->address);
             if (title.empty())
-                title = each->address;
+                title = firstCharacters(each->address, kAddressLength);
             m_state.tabs.push_back({ title, each->loading, each->progress, each->icon });
         }
         m_state.currentTab = m_current;
@@ -10815,10 +10952,10 @@ void Session::redraw()
         m_state.canCloseLast = tabClose(1, m_extras.loneTabX, isStartPage(current().address)) != TabClose::None;
     }
     // The TV says what the GamePad has up, or with the player on it, the video's state.
-    m_state.player = !m_player.isOpen() ? ShellState::Player::None : m_player.tvOnly() ? ShellState::Player::TvOnly : ShellState::Player::Both;
+    m_state.player = !m_player->isOpen() ? ShellState::Player::None : m_player->tvOnly() ? ShellState::Player::TvOnly : ShellState::Player::Both;
     // A dialog or a dropdown over the player says so first.
-    if (m_player.isOpen() && m_state.dialog.empty() && m_state.list.empty()) {
-        switch (m_videoControls.tvNotice(m_player.element())) {
+    if (m_player->isOpen() && m_state.dialog.empty() && m_state.list.empty()) {
+        switch (m_videoControls->tvNotice(m_player->element())) {
         case Present::MediaControls::TvNotice::Paused:
             m_state.tvNotice = stockText("TvInfo_MediaPlayer_Pause");
             break;

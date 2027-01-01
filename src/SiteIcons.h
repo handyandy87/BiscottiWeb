@@ -49,6 +49,13 @@ bool decodeFavicon(const uint8_t* bytes, size_t size, int want, SiteIcon&);
 // that fits is copied as it is.
 void shrinkIcon(const uint32_t* pixels, int width, int height, int most, SiteIcon&);
 
+// Straight color channels and an alpha, 0 to 255 each, as one of a SiteIcon's pixels, cut down rather
+// than rounded.
+inline uint32_t iconPixel(uint32_t r, uint32_t g, uint32_t b, uint32_t a)
+{
+    return a << 24 | (r * a / 255) << 16 | (g * a / 255) << 8 | (b * a / 255);
+}
+
 // PNG to premultiplied ARGB, and straight RGBA back to PNG for a data: address. In SiteIconPng.cpp.
 bool decodePng(const uint8_t* bytes, size_t size, SiteIcon&);
 bool encodePng(const SiteIcon&, std::vector<uint8_t>& png);

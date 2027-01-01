@@ -4,14 +4,9 @@
 
 #include "History.h"
 
-#include "CardFile.h"
-
 #include <cstdint>
-#include <cstdio>
 #include <cstdlib>
-#include <memory>
-#include <sys/stat.h>
-#include <wiiucompat.h>
+#include <utility>
 
 namespace BiscottiWeb {
 
@@ -70,8 +65,9 @@ std::string cutTitle(std::string title)
 
 } // namespace
 
-History::History(std::string folder)
+History::History(std::string folder, UserFileAside::Log log)
     : m_folder(std::move(folder))
+    , m_file("history", log)
 {
 }
 
@@ -83,10 +79,8 @@ std::string History::path() const
 bool History::load()
 {
     m_entries.clear();
-    // A save that got cut off left history.txt.new.
-    wiiu_recover_file(path().c_str());
     std::string text;
-    if (!Present::readFile(path(), text, SIZE_MAX))
+    if (!m_file.read(path(), text, SIZE_MAX))
         return false;
     size_t at = 0;
     bool first = true;
@@ -123,12 +117,7 @@ bool History::save() const
     std::string contents = std::string(kFormat) + "\n";
     for (const auto& entry : m_entries)
         contents += std::to_string(entry.time) + "\t" + escape(entry.url) + "\t" + escape(entry.title) + "\n";
-    std::string folder = m_folder;
-    wiiu_writer_call([](void* context) {
-        std::unique_ptr<std::string> folder(static_cast<std::string*>(context));
-        mkdir(folder->c_str(), 0777);
-    }, new std::string(folder));
-    wiiu_writer_save(path().c_str(), contents.data(), contents.size());
+    m_file.save(path(), std::move(contents));
     return true;
 }
 

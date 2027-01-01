@@ -27,8 +27,7 @@ bool decodePng(const uint8_t* bytes, size_t size, SiteIcon& icon)
     icon.pixels.resize(static_cast<size_t>(icon.width) * icon.height);
     for (size_t index = 0; index < icon.pixels.size(); ++index) {
         const uint8_t* p = &rgba[index * 4];
-        uint32_t a = p[3];
-        icon.pixels[index] = a << 24 | (p[0] * a / 255) << 16 | (p[1] * a / 255) << 8 | (p[2] * a / 255);
+        icon.pixels[index] = iconPixel(p[0], p[1], p[2], p[3]);
     }
     return true;
 }

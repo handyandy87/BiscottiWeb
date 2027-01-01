@@ -5,6 +5,7 @@
 #pragma once
 
 #include "HistoryModel.h"
+#include "UserFileAside.h"
 
 #include <string>
 #include <vector>
@@ -14,11 +15,11 @@ namespace BiscottiWeb {
 class History {
 public:
     // folder takes history.txt. Nothing is read until load().
-    explicit History(std::string folder);
+    explicit History(std::string folder, UserFileAside::Log log = nullptr);
 
     // Reads the list. False when it's missing or can't be read, which leaves it empty.
     bool load();
-    // Writes it out through a file next to it, so a failed write leaves the old one.
+    // Hands the list to the SD card writer, which moves an unread file aside before writing.
     bool save() const;
 
     const std::vector<HistoryEntry>& entries() const { return m_entries; }
@@ -35,6 +36,7 @@ private:
     std::string path() const;
 
     std::string m_folder;
+    UserFileAside m_file;
     std::vector<HistoryEntry> m_entries;
 };
 

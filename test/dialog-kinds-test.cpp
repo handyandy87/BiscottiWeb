@@ -81,6 +81,11 @@ int main()
     CHECK(!pageDialogText("").empty());
     CHECK(pageDialogText("").find_first_not_of(" \n") == std::string::npos);
     CHECK(pageDialogText("Hi") == "Hi");
+    // A page's endless message is cut, between characters.
+    CHECK(pageDialogText(std::string(kPageDialogBytes, 'A')).size() == kPageDialogBytes);
+    CHECK(pageDialogText(std::string(1000000, 'A')) == std::string(kPageDialogBytes, 'A') + "\u2026");
+    CHECK(cutText("a\u00e9\u00e9", 4) == "a\u00e9\u2026");
+    CHECK(cutText("a\u00e9", 3) == "a\u00e9");
 
     CHECK(resetQuestion() == stockText("Config_Confirm_SaveDeleteFirst"));
     CHECK(resetAnswer(true) == stockText("Config_Msg_SaveDeleted"));

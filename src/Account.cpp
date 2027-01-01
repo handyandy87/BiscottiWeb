@@ -62,4 +62,13 @@ int accountSlot()
     return slot;
 }
 
+uint32_t accountId()
+{
+    if (nn::act::Initialize().IsFailure())
+        return 0;
+    uint32_t id = nn::act::GetPersistentId();
+    nn::act::Finalize();
+    return id;
+}
+
 } // namespace BiscottiWeb

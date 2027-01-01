@@ -11,9 +11,14 @@
 #include <unistd.h>
 
 inline const char* cardRenameEmpties = "";
+inline bool cardRenameFails = false;
 
 inline int cardRename(const char* from, const char* to)
 {
+    if (cardRenameFails) {
+        errno = EIO;
+        return -1;
+    }
     struct stat info;
     if (!stat(to, &info)) {
         errno = EEXIST;

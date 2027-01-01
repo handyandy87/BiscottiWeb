@@ -6,9 +6,9 @@
 
 #pragma once
 
+#include "Clipboard.h"
 #include "DialogForm.h"
 
-#include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
@@ -22,7 +22,7 @@ namespace BiscottiWeb {
 constexpr int kSuggestColumns = 2;
 constexpr int kSuggestRows = 5;
 constexpr int kSuggestPerPage = kSuggestColumns * kSuggestRows;
-// The most it keeps of an answer, and of one suggestion.
+// The most it keeps of an answer, and of one suggestion in bytes, cut at a character.
 constexpr size_t kSuggestMax = 30;
 constexpr size_t kSuggestLength = 200;
 // The text that's sent is cut to this many bytes, at a character.
@@ -54,13 +54,7 @@ inline std::string suggestQuery(const std::string& text)
     size_t start = text.find_first_not_of(" \t\r\n");
     if (start == std::string::npos)
         return { };
-    std::string query = text.substr(start, kSuggestQueryMax);
-    if (text.size() - start > kSuggestQueryMax) {
-        while (!query.empty() && (static_cast<unsigned char>(query.back()) & 0xc0) == 0x80)
-            query.pop_back();
-        if (!query.empty() && static_cast<unsigned char>(query.back()) >= 0xc0)
-            query.pop_back();
-    }
+    std::string query = utf8Cut(text.substr(start), kSuggestQueryMax);
     size_t end = query.find_last_not_of(" \t\r\n");
     return end == std::string::npos ? std::string() : query.substr(0, end + 1);
 }
@@ -159,7 +153,8 @@ inline bool readString(const std::string& body, size_t& at, std::string& out)
                     at += 6;
                 }
             }
-            appendUtf8(out, code);
+            // Half a surrogate pair has no UTF-8.
+            appendUtf8(out, code >= 0xd800 && code < 0xe000 ? 0xfffd : code);
             break;
         }
         default:
@@ -171,8 +166,7 @@ inline bool readString(const std::string& body, size_t& at, std::string& out)
 
 inline void keep(std::vector<std::string>& found, std::string text, const std::string& typed)
 {
-    if (text.size() > kSuggestLength)
-        text.resize(kSuggestLength);
+    text = utf8Cut(text, kSuggestLength);
     if (text.empty() || text == typed || found.size() >= kSuggestMax)
         return;
     for (auto& have : found) {

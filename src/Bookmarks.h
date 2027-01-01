@@ -5,6 +5,8 @@
 
 #pragma once
 
+#include "UserFileAside.h"
+
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -41,14 +43,15 @@ struct BookmarkIcon {
 class Bookmarks {
 public:
     // folder takes the book, bookmarks.txt, and an icons folder. Nothing is read until load().
-    explicit Bookmarks(std::string folder);
+    explicit Bookmarks(std::string folder, UserFileAside::Log log = nullptr);
 
     // Reads the book. False when it's missing or can't be read, which leaves it empty.
     bool load();
-    // Hands the book to the SD card writer, which saves it through a file next to it, so a failed
-    // write leaves the old one. A save that a later one comes after before it runs is skipped.
+    bool hasUnreadFile() const { return m_file.unread(); }
+    // Hands the book to the SD card writer, which moves an unread file aside before writing.
+    // A save that a later one comes after before it runs is skipped.
     bool save() const;
-    // True once after a save the writer couldn't make, tried twice. Safe from any thread.
+    // True once after a save the writer couldn't make. Safe from any thread.
     bool takeSaveFailure() { return m_saveFailed->exchange(false); }
 
     const std::optional<Bookmark>& at(int slot) const { return m_slots[slot]; }
@@ -91,6 +94,7 @@ private:
     std::string iconPath(const std::string& url) const;
 
     std::string m_folder;
+    UserFileAside m_file;
     std::array<std::optional<Bookmark>, kBookmarkSlots> m_slots;
     int64_t m_longOpenedAt { 0 };
     int m_spread { 0 };

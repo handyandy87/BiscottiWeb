@@ -56,7 +56,7 @@ inline TipsRecord parseTipsRecord(const std::string& text)
 {
     TipsRecord record;
     long long last = 0;
-    if (std::sscanf(text.c_str(), "starts %d\nnext %d\nlast %lld", &record.starts, &record.next, &last) == 3)
+    if (std::sscanf(text.c_str(), "starts %d\nnext %d\nlast %lld", &record.starts, &record.next, &last) == 3 && record.starts >= 0 && record.next >= 0 && record.next < 1000)
         record.lastStart = last;
     else
         record = {};

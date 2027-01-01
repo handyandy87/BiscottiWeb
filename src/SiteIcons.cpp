@@ -11,11 +11,6 @@ namespace {
 uint16_t le16(const uint8_t* p) { return static_cast<uint16_t>(p[0] | p[1] << 8); }
 uint32_t le32(const uint8_t* p) { return p[0] | p[1] << 8 | p[2] << 16 | static_cast<uint32_t>(p[3]) << 24; }
 
-uint32_t premultiplied(uint32_t r, uint32_t g, uint32_t b, uint32_t a)
-{
-    return a << 24 | (r * a / 255) << 16 | (g * a / 255) << 8 | (b * a / 255);
-}
-
 // An ICO's directory: 6 bytes of header, then 16 a entry.
 constexpr size_t kIcoHeader = 6;
 constexpr size_t kIcoEntry = 16;
@@ -158,7 +153,7 @@ bool decodeIcoEntry(const uint8_t* bytes, size_t size, int index, SiteIcon& icon
             }
             if (hasMask && (maskRow[x / 8] >> (7 - x % 8) & 1))
                 a = 0;
-            icon.pixels[static_cast<size_t>(y) * width + x] = premultiplied(r, g, b, a);
+            icon.pixels[static_cast<size_t>(y) * width + x] = iconPixel(r, g, b, a);
         }
     }
     // A 32-bit icon with every alpha 0 means the alpha is unused, and the mask says what shows.
@@ -168,7 +163,7 @@ bool decodeIcoEntry(const uint8_t* bytes, size_t size, int index, SiteIcon& icon
             const uint8_t* maskRow = data + mask + maskStride * (height - 1 - y);
             for (int x = 0; x < width; ++x) {
                 bool hidden = hasMask && (maskRow[x / 8] >> (7 - x % 8) & 1);
-                icon.pixels[static_cast<size_t>(y) * width + x] = premultiplied(row[x * 4 + 2], row[x * 4 + 1], row[x * 4], hidden ? 0 : 255);
+                icon.pixels[static_cast<size_t>(y) * width + x] = iconPixel(row[x * 4 + 2], row[x * 4 + 1], row[x * 4], hidden ? 0 : 255);
             }
         }
     }

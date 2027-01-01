@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include "UserFileAside.h"
+
 #include <atomic>
 #include <memory>
 #include <string>
@@ -53,17 +55,17 @@ struct Settings {
 class SettingsStore {
 public:
     // folder takes settings.txt. Nothing is read until load().
-    explicit SettingsStore(std::string folder);
+    explicit SettingsStore(std::string folder, UserFileAside::Log log = nullptr);
 
     // Reads the settings. False when they're missing or can't be read, which leaves the defaults.
     bool load();
-    // Writes them out through a file next to it on the SD card writer, so a failed write leaves the old one.
+    // Hands the settings to the SD card writer, which moves an unread file aside before writing.
     // With sealed, the write waits on the logins.bin save that sets it: when that one wasn't saved,
     // settings.txt isn't either and it counts as a failure, so the two files stay a pair, and the
     // saves after it keep the proxy settings settings.txt has until one with sealed goes through.
     // Once one was, the proxy password an older settings.txt had is left out from then on.
     bool save(std::shared_ptr<const std::atomic<bool>> sealed = nullptr) const;
-    // True once after a save the writer couldn't make, tried twice. Safe from any thread.
+    // True once after a save the writer couldn't make. Safe from any thread.
     bool takeSaveFailure() { return m_saveFailed->exchange(false); }
     // Back to the defaults, in memory only until save().
     void reset();
@@ -79,6 +81,7 @@ private:
     std::string path() const;
 
     std::string m_folder;
+    UserFileAside m_file;
     Settings m_values;
     std::shared_ptr<std::atomic<bool>> m_saveFailed { std::make_shared<std::atomic<bool>>(false) };
     // The proxy password the loaded settings.txt had, written back with every save until m_moved.

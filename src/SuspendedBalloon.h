@@ -1,6 +1,5 @@
-// AppliTitle: the balloon beside the toolbar's search button that suggests searching for the
-// suspended software's name through ToolBar_Balloon_SearchGameTitle. The text, width and duration
-// are worked out here, so the Mac checks them and Shell draws what it is handed.
+// AppliTitle suggests a search for the game that just closed, or the name in env.txt.
+// The console's messages supply the wording. Shell draws the balloon beside search.
 
 #pragma once
 
@@ -25,7 +24,7 @@ constexpr double kBalloonShownMs = 9000;
 // The longest name it takes, in bytes. A longer one is cut at a UTF-8 boundary.
 constexpr size_t kBalloonNameMax = 128;
 
-// The suspended software's name with control characters and line breaks turned to spaces, runs of
+// The game's name with control characters and line breaks turned to spaces, runs of
 // spaces made one and the ends trimmed, cut to kBalloonNameMax bytes without splitting a character.
 inline std::string balloonName(const std::string& raw)
 {

@@ -39,13 +39,13 @@ extern "C" void wiiu_writer_call(void (*work)(void*), void* context)
     work(context);
 }
 
-extern "C" void wiiu_writer_save(const char* path, const void* data, size_t length)
+extern "C" int wiiu_save_file(const char* path, const void* data, size_t length)
 {
     FILE* file = fopen(path, "wb");
     if (!file)
-        return;
-    fwrite(data, 1, length, file);
-    fclose(file);
+        return -1;
+    bool written = fwrite(data, 1, length, file) == length;
+    return !fclose(file) && written ? 0 : -1;
 }
 
 extern "C" void wiiu_writer_remove(const char* path)
@@ -89,6 +89,7 @@ static void storedUrls()
     CHECK(!historySignInPage("https://example.com/authors/jane"));
     // Elsewhere only the parameters that hold a credential go.
     CHECK_EQ(historyStoredUrl("https://example.com/p?a=1&access_token=zzz&b=2"), "https://example.com/p?a=1&b=2");
+    CHECK_EQ(historyStoredUrl("https://example.com/p?accessToken=zzz&b=2&refresh-token=y&api_key=x&csrf_token=w"), "https://example.com/p?b=2");
     CHECK_EQ(historyStoredUrl("https://example.com/p?token=zzz"), "https://example.com/p");
     CHECK_EQ(historyStoredUrl("https://example.com/p?Code=1&q=cats"), "https://example.com/p?q=cats");
     // A name written with %XX escapes or + is read decoded.
@@ -112,6 +113,7 @@ static void storedUrls()
 static void cutSecretValues()
 {
     CHECK_EQ(historyCutSecretValues("?access_token=abc&state=1"), "?access_token=...&state=1");
+    CHECK_EQ(historyCutSecretValues("idToken=abc state=1"), "idToken=... state=1");
     CHECK_EQ(historyCutSecretValues("search: ?q=cats&t%6Fken=abc"), "search: ?q=cats&t%6Fken=...");
     CHECK_EQ(historyCutSecretValues("code=123 sid=x; page=2"), "code=... sid=...; page=2");
     CHECK_EQ(historyCutSecretValues("token: abc"), "token: abc");

@@ -10,7 +10,7 @@
 
 namespace BiscottiWeb {
 
-// The frame counts of SpotLight's and Effect's animations, which CurtainShow.cpp checks against the
+// The frame counts of SpotLight's and Effect's animations, which tv-curtain-test checks against the
 // layouts.
 struct ShowFrames {
     double fadeIn { 20 };

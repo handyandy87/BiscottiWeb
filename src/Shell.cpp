@@ -3,6 +3,7 @@
 
 #include "Shell.h"
 
+#include "Clipboard.h"
 #include "Messages.h"
 #include "PadNav.h"
 
@@ -92,16 +93,6 @@ double textWidth(cairo_t* cr, const std::string& text)
     return extents.x_advance;
 }
 
-// The start of the UTF-8 character at, or the one it's inside.
-size_t characterStart(const std::string& text, size_t at)
-{
-    if (at >= text.size())
-        return text.size();
-    while (at > 0 && (static_cast<unsigned char>(text[at]) & 0xc0) == 0x80)
-        --at;
-    return at;
-}
-
 // As much of text as fits in width with an ellipsis after it, found by halves since each try
 // measures the text again.
 std::string withEllipsis(cairo_t* cr, const std::string& text, double width)
@@ -130,7 +121,7 @@ std::string fitText(cairo_t* cr, const std::string& text, double width)
     if (textWidth(cr, text) <= width)
         return text;
     // Nothing longer than this fits across either screen.
-    return withEllipsis(cr, text.substr(0, characterStart(text, 240)), width);
+    return withEllipsis(cr, utf8Cut(text, 240), width);
 }
 
 // Draws text with its left end at x and its middle at middle.
@@ -1511,7 +1502,6 @@ void Shell::drawMiddle(cairo_t* cr, const ShellState& state, double now, bool di
     // A question keeps its layers while it moves and while it goes.
     if (state.dialog.empty()) {
         m_dialogButtonBoxes.clear();
-        m_dialogBox = { };
         m_dialogFieldBox = { };
         m_formFieldBoxes.clear();
         m_formRowsBox = { };
@@ -1547,7 +1537,6 @@ void Shell::drawMiddle(cairo_t* cr, const ShellState& state, double now, bool di
         cairo_t* overlay = cr;
         cr = m_dialogMotion.panel();
         Area panel = kDialogPanel;
-        m_dialogBox = { panel.x, panel.y, panel.width, panel.height };
         drawPanel(cr, panel, kPanelRadius, true);
         cairo_destroy(cr);
         cr = m_dialogMotion.contents();

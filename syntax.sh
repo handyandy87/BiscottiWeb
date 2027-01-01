@@ -1,4 +1,4 @@
-# Check each app source with devkitPPC and the web app build's headers and defines.
+# Check each app source with devkitPPC and the headers built by make engine.
 # DEVKITPRO defaults to /opt/devkitpro and DEPS_PREFIX to the engine's build/deps-wiiu.
 set -e
 cd "$(dirname "$0")"
@@ -31,7 +31,7 @@ set -- -std=gnu++20 -mcpu=750 -meabi -mhard-float -ffunction-sections -fdata-sec
     -isystem "$DEVKITPRO/wut/include" -isystem "$DEVKITPRO/wut/usr/include" \
     -isystem "$DEVKITPRO/portlibs/ppc/include" -isystem "$DEVKITPRO/portlibs/wiiu/include" \
     -isystem "$DEPS/include" -isystem "$DEPS/include/cairo" -isystem "$DEPS/include/freetype2" \
-    -Isrc -Isrc/ui -I"$UI" -I"$PORT" -I"$ENGINE/present" -I"$ENGINE/webtest" -I"$ENGINE/media" \
+    -Isrc -Isrc/ui -I"${WIIU:-..}/common/last-game" -I"$UI" -I"$PORT" -I"$ENGINE/present" -I"$ENGINE/webtest" -I"$ENGINE/media" \
     -I"$ENGINE/deps/compat"
 failed=0
 for file in src/*.cpp; do

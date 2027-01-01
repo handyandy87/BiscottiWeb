@@ -2,6 +2,8 @@
 
 #include "CardFile.h"
 
+#include <cerrno>
+#include <charconv>
 #include <cstdint>
 #include <cstdio>
 #include <unistd.h>
@@ -50,31 +52,97 @@ int claimedBy(const std::string& claimed)
     return slot;
 }
 
-// Marks slot as the one that took over the shared files, through users-claimed.new, synced before
-// it takes the name, and reads it back. A users-claimed already there holds no slot, so it goes
-// first: the card refuses a rename over a name that's taken. False when the mark isn't there whole,
-// so nothing counts as taken over.
-bool claim(const std::string& claimed, int slot, SyncFile sync)
+// Writes a small file through path.new, synced before it takes the name. One already there goes
+// first: the card refuses a rename over a name that's taken.
+bool writeMark(const std::string& path, const std::string& text, SyncFile sync)
 {
-    std::string partial = claimed + ".new";
+    std::string partial = path + ".new";
     int mark = open(partial.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if (mark < 0)
         return false;
-    std::string text = std::to_string(slot) + "\n";
     bool ok = Present::writeAll(mark, text.data(), text.size()) && sync(mark) == 0;
     ok = close(mark) == 0 && ok;
-    if (ok && exists(claimed))
-        unlink(claimed.c_str());
-    if (!ok || rename(partial.c_str(), claimed.c_str())) {
+    if (ok && exists(path))
+        unlink(path.c_str());
+    if (!ok || rename(partial.c_str(), path.c_str())) {
         unlink(partial.c_str());
         return false;
     }
-    return claimedBy(claimed) == slot;
+    return true;
+}
+
+// Marks slot as the one that took over the shared files and reads it back. False when the mark isn't
+// there whole, so nothing counts as taken over.
+bool claim(const std::string& claimed, int slot, SyncFile sync)
+{
+    return writeMark(claimed, std::to_string(slot) + "\n", sync) && claimedBy(claimed) == slot;
+}
+
+std::string hex(uint32_t id)
+{
+    char text[9];
+    snprintf(text, sizeof(text), "%08x", static_cast<unsigned>(id));
+    return text;
+}
+
+// Whose folder an account file says it is. Nobody's when there's no file or an empty one, Unreadable
+// when it won't open or read or holds anything but eight hex digits and a newline.
+enum class Owner { Nobody, Known, Unreadable };
+
+Owner ownerOf(const std::string& path, uint32_t& id)
+{
+    int fd = open(path.c_str(), O_RDONLY);
+    if (fd < 0)
+        return errno == ENOENT ? Owner::Nobody : Owner::Unreadable;
+    char text[16];
+    size_t got = 0;
+    ssize_t part;
+    do {
+        part = ::read(fd, text + got, sizeof(text) - got);
+        if (part > 0)
+            got += static_cast<size_t>(part);
+    } while (got < sizeof(text) && (part > 0 || (part < 0 && errno == EINTR)));
+    close(fd);
+    if (part < 0)
+        return Owner::Unreadable;
+    if (!got)
+        return Owner::Nobody;
+    if (got != 9 || text[8] != '\n')
+        return Owner::Unreadable;
+    uint32_t value = 0;
+    auto result = std::from_chars(text, text + 8, value, 16);
+    if (result.ec != std::errc() || result.ptr != text + 8 || !value)
+        return Owner::Unreadable;
+    id = value;
+    return Owner::Known;
+}
+
+// The names in a folder, but none that start with a dot.
+std::vector<std::string> folderNames(const std::string& path)
+{
+    std::vector<std::string> names;
+    if (DIR* directory = opendir(path.c_str())) {
+        while (dirent* entry = readdir(directory)) {
+            if (entry->d_name[0] != '.')
+                names.push_back(entry->d_name);
+        }
+        closedir(directory);
+    }
+    return names;
+}
+
+// Removes a user folder's site icons. A take-over starts with none: the card refuses a rename over
+// a name that's taken, so an icon a failed take-over left behind would fail every later copy.
+void removeIcons(const std::string& folder)
+{
+    std::string icons = folder + "/icons";
+    for (auto& name : folderNames(icons))
+        unlink((icons + "/" + name).c_str());
 }
 
 } // namespace
 
-std::string prepareUserFolder(const std::string& base, int slot, const std::function<void(const std::string&)>& log, SyncFile sync)
+std::string prepareUserFolder(const std::string& base, int slot, uint32_t id, const std::function<void(const std::string&)>& log, SyncFile sync)
 {
     std::string folder = userFolder(base, slot);
     if (folder == base) {
@@ -83,6 +151,24 @@ std::string prepareUserFolder(const std::string& base, int slot, const std::func
     }
     mkdir(base.c_str(), 0777);
     mkdir(folder.c_str(), 0777);
+    std::string account = folder + "/account";
+    if (id) {
+        uint32_t ownerId = 0;
+        Owner owner = ownerOf(account, ownerId);
+        std::string own = folder + "-" + hex(id);
+        // A folder made for this account says the slot's one is somebody else's, even when its
+        // account file can't.
+        if (owner == Owner::Known ? ownerId != id : exists(own)) {
+            mkdir(own.c_str(), 0777);
+            log("users: slot " + std::to_string(slot) + " was another account's, this one's folder is " + own);
+            return own;
+        }
+        // One that can't be read stays as it is, since it may still name another account.
+        if (owner == Owner::Unreadable)
+            log("users: couldn't read " + account);
+        else if (owner == Owner::Nobody && !writeMark(account, hex(id) + "\n", sync))
+            log("users: couldn't write " + account);
+    }
     static const char* const files[] = { "bookmarks.txt", "settings.txt", "tabs.txt" };
     bool userHas = false;
     bool sharedHas = false;
@@ -102,6 +188,7 @@ std::string prepareUserFolder(const std::string& base, int slot, const std::func
         }
         for (const char* name : files)
             unlink((folder + "/" + name).c_str());
+        removeIcons(folder);
         unlink(takingOver.c_str());
         userHas = false;
         log("users: slot " + std::to_string(slot) + " has a take-over that was cut short, starting it again");
@@ -119,6 +206,7 @@ std::string prepareUserFolder(const std::string& base, int slot, const std::func
         log("users: slot " + std::to_string(slot) + " couldn't mark a take-over, no take-over");
         return folder;
     }
+    removeIcons(folder);
     int copied = 0;
     bool whole = true;
     for (const char* name : files) {
@@ -132,15 +220,9 @@ std::string prepareUserFolder(const std::string& base, int slot, const std::func
     }
     // The bookmarks' site icons go along.
     std::string icons = base + "/icons";
-    if (DIR* directory = opendir(icons.c_str())) {
+    if (exists(icons)) {
         mkdir((folder + "/icons").c_str(), 0777);
-        std::vector<std::string> names;
-        while (dirent* entry = readdir(directory)) {
-            if (entry->d_name[0] != '.')
-                names.push_back(entry->d_name);
-        }
-        closedir(directory);
-        for (auto& name : names)
+        for (auto& name : folderNames(icons))
             whole = copyFile(icons + "/" + name, folder + "/icons/" + name) && whole;
     }
     // Without users-claimed the next user would copy them too, an older settings.txt's proxy password
@@ -150,6 +232,7 @@ std::string prepareUserFolder(const std::string& base, int slot, const std::func
         // Nothing half taken over stays, so the next start tries again from the shared files.
         for (const char* name : files)
             unlink((folder + "/" + name).c_str());
+        removeIcons(folder);
         unlink(takingOver.c_str());
         log("users: slot " + std::to_string(slot) + (whole ? " couldn't mark the shared files taken" : " couldn't copy the shared files") + ", no take-over");
         return folder;

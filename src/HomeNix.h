@@ -15,7 +15,12 @@ public:
     {
     }
 
-    // The HOME menu is refused while the loading screen is up. Returns true when that changed.
+    // The most of the loading screen that HOME is refused for, so a slow first page can't hold it.
+    static constexpr double kLongest = 5000;
+    // Whether a loading screen that has been up for shownMs refuses HOME.
+    static bool loadingRefuses(bool visible, double shownMs) { return visible && shownMs < kLongest; }
+
+    // The HOME menu is refused while loading. Returns true when that changed.
     bool refuse(bool loading)
     {
         if (loading == m_refusing)

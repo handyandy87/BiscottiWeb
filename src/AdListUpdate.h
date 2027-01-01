@@ -402,14 +402,12 @@ inline bool adBlockStartCheck(bool wanted, bool haveList, bool listMissing, cons
     return adBlockStart(true, easyList, now, false) == AdBlockStart::EnableAndRefresh;
 }
 
-// The group's rows, top to bottom, which is the order touches and the scroll meet them in.
+// The group's rows.
 enum class AdBlockRow {
     BlockAds,
     UpdateList,
     BlockTrackers,
 };
-
-inline constexpr AdBlockRow kAdBlockRows[] = { AdBlockRow::BlockAds, AdBlockRow::UpdateList, AdBlockRow::BlockTrackers };
 
 // Whether each row can be used. Update List and Also Block Trackers work with Block Ads on and
 // nothing downloading.

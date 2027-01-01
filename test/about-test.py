@@ -101,6 +101,8 @@ with tempfile.TemporaryDirectory() as folder:
     notice = open(os.path.join(root, "NOTICE"), encoding="utf-8").read()
     if "has not been chosen" in notice:
         check("No license has been chosen for Biscotti Web yet." in text, "the page says no license was chosen, as NOTICE does")
+    else:
+        check("Free software under the GNU General Public License, version 3." in text, "the page names NOTICE's license")
     check("all rights reserved" not in text.lower() or "all rights reserved" in notice.lower(), "no license the NOTICE doesn't name")
     items = page.count("<li>")
     check(5 <= items <= 7, f"five to seven lines of what it adds, not {items}")
@@ -142,7 +144,7 @@ with tempfile.TemporaryDirectory() as folder:
         # Each library has an entry of its own, starting a line, not a mention in another's.
         for word in words[:1]:
             check(re.search(r"^" + re.escape(word) + r"\b", notices, re.M), f"{name} is linked and {word} has no entry in the page's notices")
-    for word in ("wut", "Root certificates"):
+    for word in ("wut", "Mozilla root certificates"):
         check(re.search(r"^" + re.escape(word) + r"\b", notices, re.M), f"{word} has an entry in the page's notices")
 
 if failures:

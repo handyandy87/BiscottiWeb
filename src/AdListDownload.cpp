@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <exception>
 #include <strings.h>
 #include <sys/stat.h>
 
@@ -190,7 +191,12 @@ bool AdListUpdater::start(AdListPlan plan)
         m_done = false;
         m_title.clear();
     }
-    m_thread = std::thread([this, plan = std::move(plan)]() mutable { run(std::move(plan)); });
+    try {
+        m_thread = std::thread([this, plan = std::move(plan)]() mutable { run(std::move(plan)); });
+    } catch (const std::exception&) {
+        m_running = false;
+        return false;
+    }
     return true;
 }
 
@@ -245,9 +251,6 @@ void AdListUpdater::run(AdListPlan plan)
             break;
     }
     // adblock.txt is put together again when a list in it changed, or when which lists go in did.
-    std::string joinedNow;
-    for (const auto& name : plan.join)
-        joinedNow += name + " ";
     bool wantJoin = !m_stop && (changed || plan.fetch.empty() || !exists(m_dataDir + "/adblock.txt"));
     if (wantJoin && !plan.join.empty()) {
         std::string joined;
@@ -260,24 +263,29 @@ void AdListUpdater::run(AdListPlan plan)
             tooBig = joined.size() > kAdBlockListMaxBytes;
             report.joined = !tooBig && m_options.save && m_options.save(m_dataDir + "/adblock.txt", joined);
         }
-        if (!report.joined) {
-            if (report.error.empty())
-                report.error = adListError(tooBig ? AdListResult::TooBig : AdListResult::SaveFailed, { });
-            // The lists in it lose their ETag and date, so the next update fetches them whole and
-            // puts adblock.txt together again rather than hearing they're unchanged.
-            for (auto& meta : report.meta) {
-                if (std::find(plan.join.begin(), plan.join.end(), meta.name) != plan.join.end()) {
-                    meta.etag.clear();
-                    meta.lastModified.clear();
-                }
+        if (!report.joined && report.error.empty())
+            report.error = adListError(tooBig ? AdListResult::TooBig : AdListResult::SaveFailed, { });
+    }
+    // With a new list that didn't get into adblock.txt, from a failure or a cancel, the lists lose
+    // their ETag and date. The next update then fetches them whole and puts adblock.txt together again
+    // rather than hearing they're unchanged. After a cancel they keep their last check's time too, so
+    // a list that was past its expiry still is.
+    if (!report.joined && (wantJoin || changed)) {
+        for (auto& meta : report.meta) {
+            if (std::find(plan.join.begin(), plan.join.end(), meta.name) != plan.join.end()) {
+                meta.etag.clear();
+                meta.lastModified.clear();
+                const AdListMeta* previous = wantJoin ? nullptr : findAdListMeta(plan.meta, meta.name.c_str());
+                if (previous)
+                    meta.checked = previous->checked;
             }
         }
     }
     std::string metaText = adListMetaText(report.meta);
     std::string oldMeta;
     Present::readFile(folder + "/" + kAdListMetaName, oldMeta, SIZE_MAX);
-    if (metaText != oldMeta && m_options.save)
-        m_options.save(folder + "/" + kAdListMetaName, metaText);
+    if (metaText != oldMeta && m_options.save && !m_options.save(folder + "/" + kAdListMetaName, metaText) && report.error.empty())
+        report.error = adListError(AdListResult::SaveFailed, { });
     report.seconds = secondsSince(start);
     std::lock_guard<std::mutex> hold(m_lock);
     m_report = std::move(report);

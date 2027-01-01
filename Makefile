@@ -9,6 +9,7 @@
 #                   screenshots, fonts, text, layout, animation, native assets and sound,
 #                   the About and start pages, and the 3D Mii. curl-config supplies the OpenSSL
 #                   headers and libraries for the saved-login checks.
+#   make user-file-aside-test  check how unread user files are saved.
 #   make shaders  compile the 3D Mii's GLSL into src/shaders/mii3d.h with CafeGLSL
 #   make syntax  check each source with devkitPPC and the CMake build's defines
 #   make mii3d-test  check the Mii's pack, BFRES, skeleton, mesh and posing against Python
@@ -49,25 +50,28 @@
 # The Mac tests need no engine build or devkitPPC.
 
 TARGET	:=	BiscottiWeb
+COMMON	:=	last-game
 # The name on the Wii U Menu.
 TITLE	:=	Biscotti Web
 AUTHOR	:=	handyandy87
 FFMPEG_SET	:=	tier2
 
-# The engine release the app builds against. A published copy of the app carries it as a git
-# submodule in biscotti/ at this tag.
+# The submodule in biscotti/ pins this engine release.
 BISCOTTI_URL	:=	https://github.com/handyandy87/Biscotti.git
-BISCOTTI_TAG	:=	v0.2.0
+BISCOTTI_TAG	:=	v0.2.4
 
-# What the build and the tests read past the fixed set, so a published copy builds the same app.
-EXPORT_FILES	:=	start.html manual.html about.html imageshare.html make-about.py check-content.py testpages syntax.sh branding test tools
+# The release runs syntax.sh after the engine builds its headers.
+SYNTAX_NEEDS_ENGINE := 1
+
+# Extra files for the build, tests and documentation.
+EXPORT_FILES	:=	start.html manual.html about.html imageshare.html make-about.py check-content.py testpages syntax.sh branding docs test tools
 
 # WIIU is the folder that holds mk/, and BISCOTTI the engine's.
 TOPDIR	?=	$(CURDIR)
 WIIU	:=	$(TOPDIR)
 BISCOTTI	:=	$(TOPDIR)/biscotti
 
-TESTS	:=	syntax features-page-test js-tier-page-test unit-test adblock-filter-test \
+TESTS	:=	syntax features-page-test js-tier-page-test unit-test user-file-aside-test adblock-filter-test \
 	dialog-render settings-render history-render sweep-render captions-render text-pane-check \
 	dialog-motion-test state-anims-check page-fade-test book-touch-check book-motion-test \
 	tv-curtain-test layout-reader-test layout-titles-check layout-names-check book-render \
@@ -93,7 +97,7 @@ LOADER := $(PRESENT)/NativeAssets.cpp $(PRESENT)/AssetPack.cpp $(PRESENT)/SoundA
 
 # The console's half, checked without linking it. Nothing runs.
 syntax:
-	BISCOTTI="$(BISCOTTI)" sh syntax.sh
+	WIIU="$(WIIU)" BISCOTTI="$(BISCOTTI)" sh syntax.sh
 
 # The features page in a headless WebKit. Needs PLAYWRIGHT_DIR (playwright-core with its WebKit
 # build);
@@ -109,17 +113,23 @@ js-tier-page-test:
 	$(JSC_HELPER) --useJIT=false testpages/js-tier/kernels.js testpages/js-tier/run.js test/js-tier-test.js
 	$(JSC_HELPER) testpages/js-tier/kernels.js testpages/js-tier/run.js test/js-tier-test.js
 
-unit-test: mii3d-test layout-reader-test layout-names-check
+user-file-aside-test:
+	mkdir -p build
+	$(CXX) -std=c++20 -Wall -Wextra -O1 -Isrc -I$(PRESENT) -I$(BISCOTTI)/deps/compat -include test/fakes/card-rename.h \
+		src/UserFileAside.cpp src/Bookmarks.cpp src/History.cpp src/Settings.cpp src/Stock.cpp test/user-file-aside-test.cpp -o build/user-file-aside-test
+	build/user-file-aside-test
+
+unit-test: mii3d-test layout-reader-test layout-names-check user-file-aside-test
 	mkdir -p build
 	$(CXX) -std=c++20 -Wall -Wextra -O1 -I$(PRESENT) src/Stock.cpp test/stock-test.cpp -o build/stock-test
 	$(CXX) -std=c++20 -Wall -Wextra -O1 -I$(PRESENT) src/MiiImage.cpp test/mii-image-test.cpp -o build/mii-image-test
-	$(CXX) -std=c++20 -Wall -Wextra -O1 -I$(PRESENT) -I$(BISCOTTI)/deps/compat src/Settings.cpp test/settings-test.cpp -o build/settings-test
+	$(CXX) -std=c++20 -Wall -Wextra -O1 -I$(PRESENT) -I$(BISCOTTI)/deps/compat src/UserFileAside.cpp src/Settings.cpp test/settings-test.cpp -o build/settings-test
 	$(CXX) -std=c++20 -Wall -Wextra -O1 test/adblock-test.cpp -Isrc -I$(PRESENT) -o build/adblock-test
 	$(CXX) -std=c++20 -Wall -Wextra -O1 -pthread -Isrc -I$(PRESENT) -I$(MEDIA) $$(curl-config --cflags) test/adlist-download-test.cpp src/AdListDownload.cpp \
 		$(MEDIA)/CurlFetcher.cpp $$(curl-config --libs) -o build/adlist-download-test
 	$(CXX) -std=c++20 -Wall -Wextra -O1 -I$(PRESENT) -I$(BISCOTTI)/deps/compat -include test/fakes/card-stat.h $$(curl-config --cflags) src/LoginStore.cpp test/login-store-test.cpp \
 		$$(curl-config --libs) -lcrypto -o build/login-store-test
-	$(CXX) -std=c++20 -Wall -Wextra -O1 -I$(PRESENT) -I$(BISCOTTI)/deps/compat $$(curl-config --cflags) src/LoginStore.cpp src/Settings.cpp \
+	$(CXX) -std=c++20 -Wall -Wextra -O1 -I$(PRESENT) -I$(BISCOTTI)/deps/compat $$(curl-config --cflags) src/LoginStore.cpp src/UserFileAside.cpp src/Settings.cpp \
 		test/proxy-password-test.cpp $$(curl-config --libs) -lcrypto -o build/proxy-password-test
 	$(CXX) -std=c++20 -Wall -Wextra -O1 -I$(PRESENT) test/scroll-math-test.cpp -o build/scroll-math-test
 	$(CXX) -std=c++20 -Wall -Wextra -O1 -I$(PRESENT) test/player-policy-test.cpp -o build/player-policy-test
@@ -148,6 +158,7 @@ unit-test: mii3d-test layout-reader-test layout-names-check
 	$(CXX) -std=c++20 -Wall -Wextra -O1 -I$(PRESENT) test/auth-dialog-test.cpp -o build/auth-dialog-test
 	$(CXX) -std=c++20 -Wall -Wextra -O1 -I$(PRESENT) test/dialog-form-test.cpp -o build/dialog-form-test
 	$(CXX) -std=c++20 -Wall -Wextra -O1 -I$(PRESENT) test/dialog-kinds-test.cpp -o build/dialog-kinds-test
+	$(CXX) -std=c++20 -Wall -Wextra -O1 -I$(WIIU)/common/last-game test/last-game-test.cpp -o build/last-game-test
 	$(CXX) -std=c++20 -Wall -Wextra -O1 -I$(PRESENT) test/suspended-balloon-test.cpp -o build/suspended-balloon-test
 	$(CXX) -std=c++20 -Wall -Wextra -O1 -pthread -I$(PRESENT) test/search-suggest-test.cpp -o build/search-suggest-test
 	$(CXX) -std=c++20 -Wall -Wextra -O1 -I$(PRESENT) test/ripple-test.cpp -o build/ripple-test
@@ -206,7 +217,7 @@ endif
 	$(CXX) -std=c++20 -Wall -Wextra -O1 -I$(MEDIA) test/proxy-choice-test.cpp -o build/proxy-choice-test
 	$(CXX) -std=c++20 -Wall -Wextra -O1 test/memory-ask-test.cpp -o build/memory-ask-test
 	$(CXX) -std=c++20 -Wall -Wextra -O1 test/youtube-path-test.cpp -o build/youtube-path-test
-	$(CXX) -std=c++20 -Wall -Wextra -O1 -I$(PRESENT) -I$(BISCOTTI)/deps/compat src/History.cpp test/history-test.cpp -o build/history-test
+	$(CXX) -std=c++20 -Wall -Wextra -O1 -I$(PRESENT) -I$(BISCOTTI)/deps/compat src/UserFileAside.cpp src/History.cpp test/history-test.cpp -o build/history-test
 	$(CXX) -std=c++20 -Wall -Wextra -O1 -I$(PRESENT) test/parental-gate-test.cpp -o build/parental-gate-test
 	$(CXX) -std=c++20 -Wall -Wextra -O1 -I$(PRESENT) test/button-hold-test.cpp -o build/button-hold-test
 	$(CXX) -std=c++20 -Wall -Wextra -O1 test/input-edges-test.cpp -o build/input-edges-test
@@ -223,7 +234,7 @@ endif
 	$(CXX) -std=c++20 -Wall -Wextra -O1 -I$(PRESENT) -Isrc test/home-nix-test.cpp -o build/home-nix-test
 	$(CXX) -std=c++20 -Wall -Wextra -O1 -I$(PRESENT) -Isrc test/power-down-test.cpp -o build/power-down-test
 	$(CXX) -std=c++20 -Wall -Wextra -O1 -I$(PRESENT) -Isrc test/net-notice-test.cpp -o build/net-notice-test
-	$(CXX) -std=c++20 -Wall -Wextra -O1 -I$(PRESENT) -I$(BISCOTTI)/deps/compat src/Bookmarks.cpp src/Stock.cpp test/default-bookmarks-test.cpp -o build/default-bookmarks-test
+	$(CXX) -std=c++20 -Wall -Wextra -O1 -I$(PRESENT) -I$(BISCOTTI)/deps/compat src/UserFileAside.cpp src/Bookmarks.cpp src/Stock.cpp test/default-bookmarks-test.cpp -o build/default-bookmarks-test
 	$(CXX) -std=c++20 -Wall -Wextra -O1 -pthread -I$(BISCOTTI)/present -I$(BISCOTTI)/port/Source/WebKitLegacy/wiiu -I$(MEDIA)/test/fakes/include -I$(MEDIA)/test/fakes -I$(MEDIA) \
 		$(PRESENT)/UiSoundBank.cpp src/Look.cpp $(LOADER) test/media-cues-test.cpp $(MEDIA)/test/fakes/AudioOutput.cpp $(MEDIA)/test/fakes/ax.cpp \
 		$(MEDIA)/audio/Voices.cpp $(MEDIA)/audio/Output.cpp $(MEDIA)/audio/HoldTrace.cpp $(MEDIA)/audio/Layout.cpp $(MEDIA)/audio/Loudness.cpp -lz -o build/media-cues-test
@@ -299,6 +310,7 @@ endif
 	build/auth-dialog-test
 	build/dialog-form-test
 	build/dialog-kinds-test
+	build/last-game-test
 	build/suspended-balloon-test
 	build/search-suggest-test
 	build/ripple-test

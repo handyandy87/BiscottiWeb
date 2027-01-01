@@ -93,8 +93,9 @@ std::string hashName(const std::string& text)
 
 } // namespace
 
-Bookmarks::Bookmarks(std::string folder)
+Bookmarks::Bookmarks(std::string folder, UserFileAside::Log log)
     : m_folder(std::move(folder))
+    , m_file("bookmarks", log)
 {
 }
 
@@ -111,10 +112,8 @@ std::string Bookmarks::iconPath(const std::string& url) const
 bool Bookmarks::load()
 {
     m_slots = { };
-    // A save that got cut off left bookmarks.txt.new.
-    wiiu_recover_file(bookPath().c_str());
     std::string text;
-    if (!Present::readFile(bookPath(), text, SIZE_MAX))
+    if (!m_file.read(bookPath(), text, SIZE_MAX))
         return false;
     size_t at = 0;
     bool first = true;
@@ -185,11 +184,11 @@ bool Bookmarks::save() const
     if (m_curtain)
         contents += "curtain\t1\n";
     uint32_t save = m_saves->fetch_add(1) + 1;
-    onWriter([folder = m_folder, path = bookPath(), contents = std::move(contents), save, saves = m_saves, failed = m_saveFailed] {
+    onWriter([path = bookPath(), contents = std::move(contents), save, saves = m_saves,
+                 failed = m_saveFailed, file = m_file] {
         if (saves->load() != save)
             return;
-        mkdir(folder.c_str(), 0777);
-        if (wiiu_save_file(path.c_str(), contents.data(), contents.size()) && wiiu_save_file(path.c_str(), contents.data(), contents.size()))
+        if (!file.write(path, contents))
             failed->store(true);
     });
     return true;

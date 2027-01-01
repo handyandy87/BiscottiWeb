@@ -1,7 +1,9 @@
 # What Biscotti Web adds to the web app build in mk/webapp: the engine's code area type and its
 # budgets, the 3D Mii's files built for size, the version and commit the About page and Settings
 # show, and the layouts it draws, named by the headers in src/ui.
-target_include_directories(${APP_NAME} PRIVATE "${ENGINE_DIR}/webtest" "${DEVKITPRO}/wut/usr/include")
+# The web app rules live in mk/webapp beside the tree's common folder.
+target_include_directories(${APP_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../common/last-game"
+    "${ENGINE_DIR}/webtest" "${DEVKITPRO}/wut/usr/include")
 # MiiPack inflates with the portlibs zlib the app links, and only it needs that header.
 set_source_files_properties("${APP_DIR}/src/MiiPack.cpp" PROPERTIES INCLUDE_DIRECTORIES "${DEVKITPRO}/portlibs/ppc/include")
 # The 3D Mii's files are parsed once at the start and posed in about a microsecond a frame, so they
@@ -28,7 +30,9 @@ if(NOT version_line)
 endif()
 set(BISCOTTI_WEB_VERSION "${CMAKE_MATCH_2}")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${APP_DIR}/src/AppInfo.h")
-execute_process(COMMAND git describe --always --dirty --abbrev=8
+# The release build runs as root over a checkout another user owns, and git won't read one of those
+# unless safe.directory allows it.
+execute_process(COMMAND git -c safe.directory=* describe --always --dirty --abbrev=8
     WORKING_DIRECTORY "${APP_DIR}" OUTPUT_VARIABLE BISCOTTI_WEB_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
 if(NOT BISCOTTI_WEB_COMMIT)
     set(BISCOTTI_WEB_COMMIT "unknown")

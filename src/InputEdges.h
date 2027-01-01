@@ -89,6 +89,56 @@ inline bool fillsSavedLogin(bool haveField, const std::string& value)
     return !haveField || value.empty();
 }
 
+// When a saved login may go into a page's login form: only for a field the user picked, so a page
+// that focuses its own field gets nothing. The engine reports a form once, so one the page focused
+// waits here for the user's pick.
+class LoginPick {
+public:
+    // The engine's report of a form with focus. True when the login may go in now.
+    bool reported(bool picked)
+    {
+        m_waiting = !picked;
+        return picked;
+    }
+    // Whether a form the page focused waits for the user's pick.
+    bool waiting() const { return m_waiting; }
+    // The user picked a text field, onLogin when it's one of the reported form's. True once for a
+    // form that waited.
+    bool picked(bool onLogin)
+    {
+        if (!m_waiting || !onLogin)
+            return false;
+        m_waiting = false;
+        return true;
+    }
+
+private:
+    bool m_waiting { false };
+};
+
+// How many dialogs one page puts up with no turn of the loop between them, which is one script
+// that hasn't returned. Past it they're answered unseen, so the script runs into its time limit.
+constexpr int kDialogsPerScript = 10;
+
+class DialogRun {
+public:
+    // Whether the page's next dialog shows, given the loop's turn count.
+    bool shows(unsigned turn)
+    {
+        if (turn != m_turn) {
+            m_turn = turn;
+            m_count = 0;
+        }
+        return ++m_count <= kDialogsPerScript;
+    }
+    // Whether the dialog just refused is the first of its run, for one log line.
+    bool firstRefused() const { return m_count == kDialogsPerScript + 1; }
+
+private:
+    unsigned m_turn { 0 };
+    int m_count { 0 };
+};
+
 // Whether a frame runs the screens' input. A frame without a GamePad read runs on the remotes'
 // buttons alone, held, triggered or released, unless a touch the GamePad left down is still held.
 inline bool inputFrame(bool padRead, uint32_t remoteButtons, bool touchHeld)

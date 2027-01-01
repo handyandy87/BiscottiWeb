@@ -41,6 +41,16 @@ int main(int argc, char** argv)
     std::string player = read("src/FullscreenPlayer.cpp");
     CHECK(!browser.empty() && !player.empty());
 
+    // A Scene made before its layout is read has room for no panes, so drawing it crashes. The two
+    // that Session owns from the start wait for fillLayoutSlots.
+    size_t filled = browser.find("fillLayoutSlots(");
+    size_t controlsMade = browser.find("m_videoControls = std::make_unique<VideoControls>();");
+    size_t playerMade = browser.find("m_player = std::make_unique<FullscreenPlayer>();");
+    CHECK(filled != std::string::npos && controlsMade != std::string::npos && controlsMade > filled);
+    CHECK(playerMade != std::string::npos && playerMade > filled);
+    CHECK(browser.find("    VideoControls m_videoControls;") == std::string::npos);
+    CHECK(browser.find("    FullscreenPlayer m_player;") == std::string::npos);
+
     // The speed row reads the element's own playbackRate, so a page that changes it shows, and a
     // rate of 0 reads Paused. A pick is read against the list as it showed, and logged with its label.
     CHECK(browser.find("m_playerRates") == std::string::npos);
@@ -55,7 +65,7 @@ int main(int argc, char** argv)
 
     // With the player off nothing else reads the play starts.
     size_t on = browser.find("    if (m_playerOn)\n        runPlayer(page, elements);\n    else {");
-    CHECK(on != std::string::npos && browser.substr(on, 300).find("m_videoControls.takePlayStarts();") != std::string::npos);
+    CHECK(on != std::string::npos && browser.substr(on, 300).find("m_videoControls->takePlayStarts();") != std::string::npos);
 
     // CC's track memory belongs to one video, and picking one with no tracks can't ask clamp for a
     // range that ends below its start.
@@ -92,7 +102,7 @@ int main(int argc, char** argv)
     CHECK(lift.find("m_toolbar.wake(now);") != std::string::npos);
 
     // A dialog or a dropdown over the player is what the TV says, ahead of the video's state.
-    CHECK(browser.find("if (m_player.isOpen() && m_state.dialog.empty() && m_state.list.empty()) {") != std::string::npos);
+    CHECK(browser.find("if (m_player->isOpen() && m_state.dialog.empty() && m_state.list.empty()) {") != std::string::npos);
 
     // The inline bar lays out with its settings button, so the gear has a place to draw.
     auto inlineBar = body(read("src/VideoControls.cpp"), "void VideoControls::render(");
@@ -101,7 +111,7 @@ int main(int argc, char** argv)
     // CC and Y go through the helper the lists use, and ZL and ZR don't also reach the page.
     CHECK(run.find("keepCaptionsPick(hostOf(page.address), *element,") != std::string::npos);
     auto input = body(browser, "void Session::playerInput(");
-    CHECK(input.find("m_player.takesZl() ? VPAD_BUTTON_ZL") != std::string::npos && input.find("m_player.takesZr() ? VPAD_BUTTON_ZR") != std::string::npos);
+    CHECK(input.find("m_player->takesZl() ? VPAD_BUTTON_ZL") != std::string::npos && input.find("m_player->takesZr() ? VPAD_BUTTON_ZR") != std::string::npos);
 
     // A refused download or upload says so in the log, with the address cut.
     CHECK(browser.find("logPage(*p, \"download refused: %s (%s)\", forLog(url).c_str(), ") != std::string::npos);

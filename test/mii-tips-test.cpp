@@ -84,6 +84,10 @@ int main()
     TipsRecord read = parseTipsRecord(formatTipsRecord(saved));
     CHECK(read.starts == 7 && read.next == 3 && read.lastStart == 1700000000);
     CHECK(parseTipsRecord("junk").starts == 0);
+    // Numbers no start writes, which would pick a tip outside the table.
+    CHECK(parseTipsRecord("starts 1\nnext -1\nlast 0\n").next == 0);
+    CHECK(parseTipsRecord("starts 1\nnext 2147483647\nlast 0\n").next == 0);
+    CHECK(parseTipsRecord("starts -5\nnext 1\nlast 0\n").starts == 0);
     CHECK(parseTipsRecord("").lastStart == 0);
 
     // The balloon: In for 15 frames, Wait for the hold, Out for 8.

@@ -23,6 +23,9 @@ int main()
     CHECK(nix.visible(3100));
     CHECK(nix.refuse(false));
     CHECK(!nix.pressed(3500));
+    CHECK(HomeNixTimer::loadingRefuses(true, 4999));
+    CHECK(!HomeNixTimer::loadingRefuses(true, 5000));
+    CHECK(!HomeNixTimer::loadingRefuses(false, 100));
     printf(failures ? "home-nix-test: %d failed\n" : "home-nix-test: all passed\n", failures);
     return failures != 0;
 }

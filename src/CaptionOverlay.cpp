@@ -60,9 +60,17 @@ public:
         return face;
     }
 
-private:
-    Fonts()
+    // Sorts the fonts again, for a language or a fontconfig setup that came after the first use.
+    void load()
     {
+        for (auto& [key, face] : m_faces)
+            cairo_font_face_destroy(face);
+        m_faces.clear();
+        m_charsets.clear();
+        if (m_set)
+            FcFontSetDestroy(m_set);
+        if (m_pattern)
+            FcPatternDestroy(m_pattern);
         m_pattern = FcPatternCreate();
         FcPatternAddString(m_pattern, FC_FAMILY, reinterpret_cast<const FcChar8*>("sans-serif"));
         FcPatternAddString(m_pattern, FC_LANG, reinterpret_cast<const FcChar8*>(language().c_str()));
@@ -76,6 +84,9 @@ private:
             m_charsets.push_back(charset);
         }
     }
+
+private:
+    Fonts() { load(); }
 
     FcPattern* m_pattern { nullptr };
     FcFontSet* m_set { nullptr };
@@ -176,6 +187,8 @@ bool sameCues(const std::vector<Biscotti::MediaCue>& a, const std::vector<Biscot
 void CaptionOverlay::setLanguage(const std::string& code)
 {
     language() = code.empty() ? "en" : code;
+    // The players draw their buttons, with these fonts, before the engine sets fontconfig up.
+    Fonts::shared().load();
 }
 
 bool CaptionOverlay::update(const std::vector<Biscotti::MediaCue>& cues, double width, double height, double minFontSize)

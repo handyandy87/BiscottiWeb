@@ -109,9 +109,22 @@ inline std::string deleteLoginsAnswer(bool written)
 
 // The text a page's alert, confirm or prompt shows. Its dialog is up while the text isn't empty, so
 // an empty message shows as a space, which draws nothing.
+// The most bytes of a page's own text a dialog lays out, since each line of it is measured.
+constexpr size_t kPageDialogBytes = 4096;
+
+// text cut to at most bytes, never inside a character, with an ellipsis when some went.
+inline std::string cutText(const std::string& text, size_t bytes)
+{
+    if (text.size() <= bytes)
+        return text;
+    while (bytes && (static_cast<unsigned char>(text[bytes]) & 0xc0) == 0x80)
+        --bytes;
+    return text.substr(0, bytes) + "\u2026";
+}
+
 inline std::string pageDialogText(const std::string& message)
 {
-    return message.empty() ? std::string(" ") : message;
+    return message.empty() ? std::string(" ") : cutText(message, kPageDialogBytes);
 }
 
 } // namespace BiscottiWeb

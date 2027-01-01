@@ -42,7 +42,10 @@ try {
     acorn.parse(script, { ecmaVersion: 2017 });
     check('acorn parses it as ES2017', true);
 } catch (e) {
-    check('acorn parses it as ES2017', e.code === 'MODULE_NOT_FOUND', e.message);
+    if (e.code === 'MODULE_NOT_FOUND')
+        console.log('SKIP acorn parses it as ES2017: acorn isn\'t installed');
+    else
+        check('acorn parses it as ES2017', false, e.message);
 }
 
 const browser = await webkit.launch();

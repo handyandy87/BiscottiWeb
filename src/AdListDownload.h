@@ -73,7 +73,7 @@ struct AdListPlan {
 
 struct AdListReport {
     std::vector<AdListOutcome> outcomes;
-    // lists.txt after the run, already saved.
+    // lists.txt after the run. error says so when it couldn't be saved.
     std::vector<AdListMeta> meta;
     // adblock.txt was saved again, so the engine has to read it again.
     bool joined { false };
@@ -88,7 +88,7 @@ public:
     AdListUpdater(AdListFetchOptions, std::string dataDir);
     ~AdListUpdater();
 
-    // False when a run is still going.
+    // False when a run is still going or its thread won't start.
     bool start(AdListPlan);
     void cancel();
     bool running() const { return m_running; }
